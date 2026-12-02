@@ -1,0 +1,12 @@
+{
+  "Enabled": false,
+  "PythonExecutable": "C:\\Users\\andrew\\AppData\\Local\\NuttyBot\\Kokoro\\.venv\\Scripts\\python.exe",
+  "EspeakLibrary": "C:\\Program Files\\eSpeak NG\\libespeak-ng.dll",
+  "CacheDirectory": "",
+  "Voice": "am_fenrir",
+  "Speed": 1.0,
+  "PitchCents": 0,
+  "FfmpegExecutable": "C:\\Users\\andrew\\AppData\\Local\\ffmpeg\\ffmpeg.exe",
+  "CpuThreads": 2,
+  "TimeoutSeconds": 120
+}

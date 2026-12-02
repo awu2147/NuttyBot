@@ -1,5 +1,7 @@
 using Discord;
 using Discord.WebSocket;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using NuttyBot;
 using System.Collections;
 using System.Reflection;
@@ -11,6 +13,7 @@ namespace NuttyBot
         private static DiscordSocketClient _client = null!;
         private static readonly SlotGame Slots = new();
         private static readonly DailySlotsGame DailySlots = new();
+        private static readonly FortniteShopFeature FortniteShop = new();
         private static readonly HttpClient Http = new();
         private static readonly ulong[] GuildIds =
         {
@@ -26,6 +29,21 @@ namespace NuttyBot
 
         public static async Task Main()
         {
+            await Host.CreateDefaultBuilder()
+                .ConfigureServices(services => services.AddHostedService<BotService>())
+                .RunConsoleAsync();
+        }
+
+        private sealed class BotService : BackgroundService
+        {
+            public BotService() { }
+
+            protected override Task ExecuteAsync(CancellationToken stoppingToken)
+                => RunBotAsync(stoppingToken);
+        }
+
+        private static async Task RunBotAsync(CancellationToken stoppingToken)
+        {
             // Start the HTTP listener in parallel.
             // _ = InteractionHttpServer.RunAsync();
 
@@ -40,6 +58,7 @@ namespace NuttyBot
             _client = new DiscordSocketClient(new DiscordSocketConfig
             {
                 GatewayIntents = GatewayIntents.Guilds |
+                                 GatewayIntents.GuildMessages |
                                  GatewayIntents.GuildMessageReactions |
                                  GatewayIntents.DirectMessageReactions
             });
@@ -55,13 +74,43 @@ namespace NuttyBot
 
             _client.MessageCommandExecuted += command => DispatchInteractionAsync(() => OnMessageCommand(command), "message command");
             _client.SelectMenuExecuted += component => DispatchInteractionAsync(() => OnSelectMenu(component), "select menu");
-            _client.SlashCommandExecuted += command => DispatchInteractionAsync(() => OnSlashCommand(command), "slash command");
             _client.ButtonExecuted += component => DispatchInteractionAsync(() => OnButton(component), "button");
 
-            await _client.LoginAsync(TokenType.Bot, token);
-            await _client.StartAsync();
+            await using var chat = new MentionChat(FortniteShop);
+            Task OnChatMessage(SocketMessage message) => DispatchInteractionAsync(
+                () => chat.HandleAsync(message, _client.CurrentUser.Id, stoppingToken), "chat message");
+            Task OnBotSlashCommand(SocketSlashCommand command) => DispatchInteractionAsync(
+                () => command.CommandName == SermonChat.CommandName
+                    ? chat.HandleSermonAsync(command, stoppingToken)
+                    : OnSlashCommand(command), "slash command");
+            _client.MessageReceived += OnChatMessage;
+            _client.SlashCommandExecuted += OnBotSlashCommand;
 
-            await Task.Delay(Timeout.Infinite);
+            try
+            {
+                await _client.LoginAsync(TokenType.Bot, token);
+                await _client.StartAsync();
+                await Task.Delay(Timeout.Infinite, stoppingToken);
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                // Ctrl+C and host shutdown cancel in-flight chat requests.
+            }
+            finally
+            {
+                _client.MessageReceived -= OnChatMessage;
+                _client.SlashCommandExecuted -= OnBotSlashCommand;
+                try
+                {
+                    await chat.StopAsync();
+                }
+                finally
+                {
+                    await _client.StopAsync();
+                    _client.Dispose();
+                    FortniteShop.Dispose();
+                }
+            }
         }
 
         private static Task DispatchInteractionAsync(Func<Task> handler, string interactionType)
@@ -154,6 +203,8 @@ namespace NuttyBot
                 var slotPayoutsCommand = SlotGame.CreatePayoutsCommand();
                 var dailySlotsCommand = DailySlotsGame.CreateCommand();
                 var dailySlotsSeededCommand = DailySlotsGame.CreateSeededCommand();
+                var summonCasinoCatCommand = SummonCasinoCatFeature.CreateCommand();
+                var sermonCommand = BibleVerseFeature.CreateCommand();
 
                 if (!existingCommands.Any(x => x.Name == "addemoji"))
                 {
@@ -189,6 +240,11 @@ namespace NuttyBot
                 {
                     await guild.CreateApplicationCommandAsync(dailySlotsSeededCommand.Build());
                 }
+
+                // Discord upserts this command by name, updating its integer
+                // option on servers that already have the original command.
+                await guild.CreateApplicationCommandAsync(summonCasinoCatCommand.Build());
+                await guild.CreateApplicationCommandAsync(sermonCommand.Build());
 #if false
                 var oldSlotCommand = existingCommands.FirstOrDefault(x => x.Name == "rollslots");
 
@@ -212,6 +268,10 @@ namespace NuttyBot
         {
             switch (command.CommandName)
             {
+                case SummonCasinoCatFeature.CommandName:
+                    await SummonCasinoCatFeature.HandleAsync(command);
+                    break;
+
                 case "addemoji":
                     await HandleAddEmoji(command);
                     break;
@@ -244,6 +304,9 @@ namespace NuttyBot
 
         private static Task OnButton(SocketMessageComponent component)
         {
+            if (component.Data.CustomId.StartsWith(FortniteShopFeature.ButtonPrefix, StringComparison.Ordinal))
+                return FortniteShop.HandleButtonAsync(component);
+
             if (component.Data.CustomId.StartsWith("slotsdaily:", StringComparison.Ordinal))
                 return DailySlots.HandleButtonAsync(component);
 

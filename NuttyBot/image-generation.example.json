@@ -1,0 +1,10 @@
+{
+  "Enabled": false,
+  "ComfyDirectory": "D:\\ComfyUI_windows_portable\\ComfyUI",
+  "PythonExecutable": "D:\\ComfyUI_windows_portable\\python_embeded\\python.exe",
+  "Port": 8189,
+  "Width": 512,
+  "Height": 512,
+  "TimeoutSeconds": 600,
+  "IdleTimeoutSeconds": 180
+}

@@ -1,3 +1,7 @@
 <Solution>
   <Project Path="NuttyBot/NuttyBot.csproj" />
+  <Project Path="tests/OllamaChatChecks/OllamaChatChecks.csproj" />
+  <Project Path="tests/ImageGenerationChecks/ImageGenerationChecks.csproj" />
+  <Project Path="tests/SummonCasinoCatChecks/SummonCasinoCatChecks.csproj" />
+  <Project Path="tests/SpeechChecks/SpeechChecks.csproj" />
 </Solution>
