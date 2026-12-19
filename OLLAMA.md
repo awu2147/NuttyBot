@@ -208,22 +208,12 @@ exact wording and references can still be wrong. A missing or incorrect book
 reference produces an error rather than posting an unreferenced sermon.
 
 Sermons use the same generation gate and model unloading settings as chat. They
-do not start image generation, call Fortnite-API, or enter anyone's chat history.
+do not call Fortnite-API or enter anyone's chat history.
 The existing image is attached from disk. The bot needs **Attach Files** in the
 channel; if the image is missing or attachment permission is denied, it posts the
 text and logs the issue. You can replace `sermon.gif` without restarting; development
 builds use the project's Assets folder, and deployed builds use Assets beside
 the executable. Assets are copied during build and publish.
-
-## Optional image generation
-
-Drawing requests can use a separate local ComfyUI runtime with Qwen-Image-2.1
-Turbo. It is disabled until installed/configured; see [IMAGE_GENERATION.md](IMAGE_GENERATION.md).
-The image model is downloaded separately from Ollama. Chat and drawing share one
-generation gate, and the chat model unloads before the image runtime starts.
-ComfyUI stays warm for three minutes after drawing (configurable with
-`IdleTimeoutSeconds`) and stops on bot shutdown. Normal chat first releases its
-GPU models while keeping the process warm when possible.
 
 ## Verification
 

@@ -512,8 +512,5 @@ BenchmarkDotNet.Artifacts/
 **/.localhistory/
 >>>>>>> master
 
-# Machine-specific image runtime configuration
-NuttyBot/image-generation.local.json
-
 # Machine-specific local speech configuration
 NuttyBot/speech.local.json

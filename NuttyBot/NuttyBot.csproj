@@ -13,7 +13,6 @@
   </ItemGroup>
 
   <ItemGroup>
-    <None Update="image-generation.local.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="speech.local.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Update="Speech/kokoro_speech.py" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Update="Assets/**/*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />

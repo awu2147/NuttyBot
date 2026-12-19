@@ -46,6 +46,8 @@ internal sealed class MentionChat : IAsyncDisposable
         apply only to the current shop, not past or future rotations. Never invent
         live shop data or answer availability from memory. You have no general
         web browsing, access to other Discord messages, or server actions.
+        You cannot generate or edit images. If asked to draw or generate an
+        image, explain that image generation is unavailable.
 
         Examples of the range of your tone, not lines to repeat verbatim:
         User: "hey" -> "alright?"
@@ -60,7 +62,6 @@ internal sealed class MentionChat : IAsyncDisposable
         ["Yeah?", "What's up?", "You rang?", "Go on.", "This better be good."];
 
     private readonly OllamaChatClient _ollama = new();
-    private readonly ImageGenerationFeature _images = new();
     private readonly FortniteShopFeature _fortniteShop;
     private readonly FortniteShopChat _chat;
     private readonly SermonChat _sermons;
@@ -133,35 +134,23 @@ internal sealed class MentionChat : IAsyncDisposable
                 conversation = new Conversation();
             }
 
-            string historyText;
-            if (ImageGenerationRequest.TryParse(prompt, out string subject))
+            var messages = new List<ChatMessage> { new("system", Instructions) };
+            messages.AddRange(conversation.Messages);
+            messages.Add(new ChatMessage("user", prompt));
+            _modelRequested = true;
+            var turn = await _chat.ReplyAsync(messages, ct);
+            using var audio = turn.ContainsBibleVerse ? await GenerateBibleAudioAsync(turn.Text, ct) : null;
+            if (turn.Shop is { } listing)
             {
-                string? imageHistory = await _images.ReplyAsync(message, subject, _ollama, ct);
-                if (imageHistory is null) return;
-                historyText = imageHistory;
+                if (turn.ContainsBibleVerse)
+                    await BibleVerseFeature.SendAsync(message.Channel, turn,
+                        new MessageReference(message.Id, failIfNotExists: false), ct, audio);
+                await _fortniteShop.SendAsync(message, turn.ContainsBibleVerse ? "" : LimitReply(turn.Text), listing, ct);
             }
             else
             {
-                await _images.PrepareForChatAsync(ct);
-                var messages = new List<ChatMessage> { new("system", Instructions) };
-                messages.AddRange(conversation.Messages);
-                messages.Add(new ChatMessage("user", prompt));
-                _modelRequested = true;
-                var turn = await _chat.ReplyAsync(messages, ct);
-                using var audio = turn.ContainsBibleVerse ? await GenerateBibleAudioAsync(turn.Text, ct) : null;
-                if (turn.Shop is { } listing)
-                {
-                    if (turn.ContainsBibleVerse)
-                        await BibleVerseFeature.SendAsync(message.Channel, turn,
-                            new MessageReference(message.Id, failIfNotExists: false), ct, audio);
-                    await _fortniteShop.SendAsync(message, turn.ContainsBibleVerse ? "" : LimitReply(turn.Text), listing, ct);
-                }
-                else
-                {
-                    await BibleVerseFeature.SendAsync(message.Channel, turn,
-                        new MessageReference(message.Id, failIfNotExists: false), ct, audio);
-                }
-                historyText = turn.HistoryText;
+                await BibleVerseFeature.SendAsync(message.Channel, turn,
+                    new MessageReference(message.Id, failIfNotExists: false), ct, audio);
             }
 
             // Only remember successful exchanges, separately for each user in
@@ -169,7 +158,7 @@ internal sealed class MentionChat : IAsyncDisposable
             conversation.Messages.Add(new ChatMessage("user", prompt));
             // Keep the compact tool summary rather than filling the context
             // window with a shop that may contain hundreds of offers.
-            conversation.Messages.Add(new ChatMessage("assistant", ChatReplyText.ForHistory(historyText, 4000 - prompt.Length)));
+            conversation.Messages.Add(new ChatMessage("assistant", ChatReplyText.ForHistory(turn.HistoryText, 4000 - prompt.Length)));
             while (conversation.Messages.Count > 8 || conversation.Messages.Sum(item => item.Content.Length) > 4000)
                 conversation.Messages.RemoveRange(0, 2);
             conversation.LastUsed = now;
@@ -221,7 +210,6 @@ internal sealed class MentionChat : IAsyncDisposable
                 return;
             }
             using var typing = command.Channel.EnterTypingState(new RequestOptions { CancelToken = ct });
-            await _images.PrepareForChatAsync(ct);
             _modelRequested = true;
             var turn = await _sermons.ReplyAsync(ct);
             using var audio = await GenerateBibleAudioAsync(turn.Text, ct);
@@ -306,7 +294,6 @@ internal sealed class MentionChat : IAsyncDisposable
         {
             if (entered)
                 _gate.Release();
-            await _images.DisposeAsync();
         }
     }
 
