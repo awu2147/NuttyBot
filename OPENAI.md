@@ -87,6 +87,8 @@ Mention the bot with an explicit request, for example:
 - `@Casino Cat draw Casino Cat preaching in a cathedral`
 - `@Casino Cat generate an image of a robot tending a garden`
 - Attach a picture and say `@Casino Cat make the cat wear a wizard hat`
+- Attach a picture and say `@Casino Cat recreate this scene but make it even more epic`
+- Attach a picture and say `@Casino Cat enhance this image`
 - Attach a picture and say `@Casino Cat what's in this image?` for a text answer
 
 The Responses API exposes only the built-in `image_generation` tool on drawing
@@ -95,6 +97,9 @@ GPT Image model renders it. Ordinary chat and scripture requests do
 not offer the image generation tool. If the subject is unclear, the model can ask
 for clarification instead of drawing. Explicit edits of attached pictures use
 the same tool with automatic generate/edit selection.
+Reference requests also recognize recreating, enhancing, improving, upscaling,
+sharpening and retouching. Enhancement uses the image model at the configured
+1024x1024 output size; it is not a separate high-resolution upscaler.
 
 Defaults are one 1024x1024 PNG, low quality, and a five-minute image-request timeout
 (text requests keep two minutes). `ImageQuality` can be `low`, `medium`, or `high`.

@@ -9,7 +9,8 @@ internal static class ImageGenerationRequest
         @"^\s*(?:(?:hey|hi)[,!.]?\s+)?(?:please\s+)?(?:(?:(?:can|could|would|will)\s+you|i\s+(?:want|would\s+like)(?:\s+you)?\s+to)\s+)?(?:please\s+)?(?:generate|create|make|send|show)\s+(?:(?:me|us)\s+)?(?:(?:a|an|some|the)\s+)?(?:\w+[ -]){0,3}(?:image|picture|photo|drawing|illustration|painting|artwork|portrait|logo|wallpaper|meme|pixel\s+art)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
     private static readonly Regex ReferenceEdit = new(
-        @"^\s*(?:please\s+)?(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?(?:edit|redraw|restyle|reimagine|modify|transform|turn|change|replace|remove|add|put|make)\b\s+\S",
+        @"^\s*(?:please\s+)?(?:(?:(?:can|could|would|will)\s+you|i\s+(?:want|would\s+like)(?:\s+you)?\s+to)\s+)?(?:please\s+)?" +
+        @"(?:edit|redraw|restyle|reimagine|re-?create|enhance|improve|upscale|sharpen|retouch|restore|remaster|refine|polish|denoise|deblur|brighten|darken|recolou?r|colou?ri[sz]e|styli[sz]e|modify|transform|turn|change|replace|remove|add|put|make)\b(?:\s+\S|[.!?]*\s*$)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
 
     public static bool IsRequested(IReadOnlyList<ChatMessage> messages)

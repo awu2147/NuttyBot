@@ -15,6 +15,18 @@ internal static class ImageChecks
         foreach (string prompt in new[] { "hey", "give me a Bible verse", "write a poem about a picture", "what is your favourite colour?", "can you generate images?", "how do I draw a cat?", "don't draw a cat", "tell me about image generation", "make it shorter" })
             Require(!ImageGenerationRequest.IsRequested([new("user", prompt)]), $"No generation: {prompt}");
         Require(ImageGenerationRequest.IsRequested([new("user", "make the cat wear a hat", InputImages: [Reference])]), "Attached-reference edit");
+        foreach (string prompt in new[]
+        {
+            "recreate this scene but make it even more epic", "enhance this image", "improve this picture",
+            "please upscale this", "could you sharpen this image?", "retouch this photo", "restore this picture",
+            "re-create this scene", "I would like you to enhance this", "enhance", "upscale!"
+        })
+        {
+            Require(ImageGenerationRequest.IsRequested([new("user", prompt, InputImages: [Reference])]), $"Reference enhancement: {prompt}");
+            Require(!ImageGenerationRequest.IsRequested([new("user", prompt)]), "An enhancement needs a currently attached reference");
+        }
+        foreach (string prompt in new[] { "how do I enhance this image?", "what would improve this picture?", "don't enhance this image", "describe this scene", "write a prompt for this image" })
+            Require(!ImageGenerationRequest.IsRequested([new("user", prompt, InputImages: [Reference])]), "Visual discussion and prompt writing remain text-only");
         Require(!ImageGenerationRequest.IsRequested([new("user", "what is in this image?", InputImages: [Reference])]), "Vision analysis does not generate");
         Require(!ImageGenerationRequest.IsRequested([new("user", "draw a cat"), new("assistant", "Done"), new("user", "thanks")]), "Only latest request matters");
         return Task.CompletedTask;
@@ -59,6 +71,7 @@ internal static class ImageChecks
     public static async Task InputAsync()
     {
         int calls = 0;
+        string[] prompts = ["is this a cat?", "make the cat wear a hat", "recreate this scene but make it even more epic", "enhance this image", "upscale this", "sharpen this picture"];
         using var http = Http(async (request, ct) =>
         {
             calls++;
@@ -66,7 +79,7 @@ internal static class ImageChecks
             var body = json.RootElement;
             var current = body.GetProperty("input").EnumerateArray().Last();
             var parts = current.GetProperty("content");
-            Require(parts[0].GetProperty("type").GetString() == "input_text" && parts[0].GetProperty("text").GetString()!.Contains("cat"), "Image and literal user prompt share a message");
+            Require(parts[0].GetProperty("type").GetString() == "input_text" && parts[0].GetProperty("text").GetString() == prompts[calls - 1], "Image and literal user prompt share a message");
             Require(parts[1].GetProperty("type").GetString() == "input_image" && parts[1].GetProperty("image_url").GetString() == Reference.DataUrl, "Reference pixels are embedded as an image, not prompt text");
             Require(body.GetProperty("safety_identifier").GetString() == "hashed-user", "Vision safety identifier retained");
             if (calls == 1)
@@ -79,10 +92,14 @@ internal static class ImageChecks
         });
         using var model = new OpenAIChatClient(new() { Provider = "OpenAI" }, http, () => "test-key");
         var chat = new ConversationChat(model);
-        var analysis = await chat.ReplyAsync([new("user", "is this a cat?", InputImages: [Reference], SafetyIdentifier: "hashed-user")], CancellationToken.None);
+        var analysis = await chat.ReplyAsync([new("user", prompts[0], InputImages: [Reference], SafetyIdentifier: "hashed-user")], CancellationToken.None);
         Require(analysis.Text == "A cat." && analysis.GeneratedImage is null, "Vision-only answer");
-        var edit = await chat.ReplyAsync([new("user", "make the cat wear a hat", InputImages: [Reference], SafetyIdentifier: "hashed-user")], CancellationToken.None);
-        Require(edit.GeneratedImage is not null && calls == 2, "Attached-reference edit generates one image");
+        foreach (string prompt in prompts.Skip(1))
+        {
+            var edit = await chat.ReplyAsync([new("user", prompt, InputImages: [Reference], SafetyIdentifier: "hashed-user")], CancellationToken.None);
+            Require(edit.GeneratedImage is not null, "Attached-reference edits and enhancements use the image tool");
+        }
+        Require(calls == prompts.Length, "Each reference request makes exactly one model request");
         string serialized = JsonSerializer.Serialize(new ChatMessage("user", "hello", InputImages: [Reference]));
         Require(!serialized.Contains(Png), "Input pixels are ignored by local-provider JSON serialization");
     }
