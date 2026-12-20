@@ -12,35 +12,34 @@ var checks = new (string Name, Func<Task> Run)[]
     ("Model server failures preserve bounded diagnostics and the HTTP status", CheckServerDiagnosticsAsync),
     ("A model timeout remains distinguishable from an HTTP or connection failure", CheckModelTimeoutAsync),
     ("Empty or malformed replies are rejected", CheckEmptyRepliesAsync),
-    ("Tool calls fetch and display verified shop data", CheckShopToolAsync),
-    ("Normal chat does not contact Fortnite-API", CheckNormalChatAsync),
-    ("Shop parsing preserves bundles, prices and cosmetic types", CheckShopParsingAsync),
-    ("Shop filters match included items and distinguish no matches", CheckShopFiltersAsync),
-    ("Static shop preview fits Discord and labels omitted offers", CheckShopStaticAsync),
-    ("Broad shop requests select the latest addition batch", CheckLatestShopBatchAsync),
-    ("Shop cache expires and failures never serve a stale result", CheckShopCacheAsync),
-    ("Shop cache refreshes at UTC midnight", CheckShopMidnightAsync),
-    ("Invalid shop responses fail explicitly and are not cached", CheckInvalidShopAsync),
-    ("API failures are reported as lookup failures", CheckShopFailureAsync),
-    ("A caption failure does not hide the shop", CheckCaptionFailureAsync),
-    ("Unknown tools and invalid arguments do not execute requests", CheckRejectedToolsAsync),
-    ("Cancellation interrupts the external lookup", CheckShopCancellationAsync),
+    ("Normal chat uses one text-only model request", CheckNormalChatAsync),
+    ("Former shop questions are ordinary text-only chat for both providers", CheckRemovedShopAsync),
+    ("Unsolicited function calls are rejected without executing anything", CheckUnsupportedCallsAsync),
     ("Writing requests and revisions get creative mode without changing casual chat", CheckCreativeStylesAsync),
     ("Creative generation gets structure instructions and room for complete lyrics", CheckCreativeGenerationAsync),
     ("Long poems split into Discord messages without losing text", CheckCreativeSplittingAsync),
     ("Writing history stays within its budget and preserves both ends", CheckCreativeHistoryAsync),
-    ("The Gio poem request and its revisions cannot call the shop tool", CheckGioPoemRoutingAsync),
     ("Direct and indirect Bible replies attach delivery metadata without leaking it", CheckBibleChatAsync),
     ("Bible quotation fallback detects verses without flagging ordinary discussion", CheckBibleDetectionAsync),
     ("Bible instructions preserve the original conversation", CheckBibleInstructionsAsync),
-    ("Bible metadata in shop captions is retained without hiding verified listings", CheckBibleShopCaptionAsync),
     ("Sermons ask Qwen for varying books and preserve the model's verse", CheckSermonsAsync),
     ("Sermons reject missing verses and incorrect book references", CheckSermonFailuresAsync),
     ("Slash sermons quote the verse exactly once without quoting the reference", CheckSermonQuotesAsync),
     ("Bible verse requests use scripture instructions instead of original poetry", CheckScriptureStyleAsync),
     ("The reported reference-only Bible reply is completed before media delivery", CheckMissingVerseRecoveryAsync),
     ("Repeated reference-only replies stop after one retry without triggering media", CheckMissingVerseFailureAsync),
-    ("Requests for just Bible references remain reference-only without generating media", CheckReferenceOnlyRequestsAsync)
+    ("Requests for just Bible references remain reference-only without generating media", CheckReferenceOnlyRequestsAsync),
+    ("OpenAI preserves conversation instructions, bounds output and keeps the key out of JSON", CheckOpenAITextAsync),
+    ("OpenAI billing and authentication failures stop without retries or leaking secrets", CheckOpenAIErrorsAsync),
+    ("Incomplete or empty OpenAI responses are rejected rather than posted", CheckOpenAIInvalidAsync),
+    ("OpenAI Bible chat and slash sermons preserve full verse text and media delivery", CheckOpenAIScriptureAsync),
+    ("Chat provider configuration selects explicitly without loading a local model", CheckChatProviderAsync),
+    ("Image requests are explicit and do not inherit generation from older turns", ImageChecks.RoutingAsync),
+    ("Image generation uses one bounded OpenAI image tool and keeps pixels out of history", ImageChecks.GenerationAsync),
+    ("Attached images reach OpenAI vision and editing with the user prompt", ImageChecks.InputAsync),
+    ("Malformed, incomplete and oversized generated images cannot be delivered", ImageChecks.InvalidOutputAsync),
+    ("Discord image downloads validate source, format, count and byte limits", ImageChecks.AttachmentsAsync),
+    ("Image billing failures and cancellation stop without a retry", ImageChecks.FailuresAsync)
 };
 
 foreach (var (name, run) in checks)
@@ -48,7 +47,46 @@ foreach (var (name, run) in checks)
     await run();
     Console.WriteLine($"PASS: {name}");
 }
-Console.WriteLine($"All {checks.Length} checks passed. No Discord, Ollama or Fortnite-API connection was used.");
+Console.WriteLine($"All {checks.Length} checks passed. No Discord or model API connection was used.");
+
+if (args.Contains("--live-openai"))
+{
+    // Explicit opt-in: this small real API request can use API credits.
+    var settings = ChatModelSettings.Load(Path.GetFullPath("NuttyBot/chat.local.json"));
+    using var http = new HttpClient { BaseAddress = new Uri("https://api.openai.com/v1/"), Timeout = TimeSpan.FromSeconds(30) };
+    using var live = new OpenAIChatClient(settings with { MaxOutputTokens = 1024 }, http,
+        () => Environment.GetEnvironmentVariable("OPENAI_API_KEY") ?? Environment.GetEnvironmentVariable("OPENAI_API_KEY", EnvironmentVariableTarget.User));
+    string reply = await live.ReplyAsync([new("system", "Reply with just OK."), new("user", "Connection test. Reply OK.")], CancellationToken.None);
+    Require(!string.IsNullOrWhiteSpace(reply), "Live OpenAI text response");
+    Console.WriteLine($"PASS: Connected to {live.ModelName} through the Responses API. No Discord message was sent.");
+}
+
+if (args.Contains("--live-openai-image"))
+{
+    // Explicit opt-in: exactly one image request, using real API credits.
+    var settings = ChatModelSettings.Load(Path.GetFullPath("NuttyBot/chat.local.json"));
+    using var http = new HttpClient { BaseAddress = new Uri("https://api.openai.com/v1/"), Timeout = TimeSpan.FromMinutes(5) };
+    using var live = new OpenAIChatClient(settings, http,
+        () => Environment.GetEnvironmentVariable("OPENAI_API_KEY") ?? Environment.GetEnvironmentVariable("OPENAI_API_KEY", EnvironmentVariableTarget.User));
+    var result = await live.ReplyWithImageAsync([new("user", "Draw a simple orange cat silhouette on a plain white background. Return one image.")],
+        "nuttybot-integration-check", CancellationToken.None);
+    Require(result.GeneratedImage is { Data.Length: > 8 }, "Live image tool returned PNG bytes");
+    Console.WriteLine($"PASS: OpenAI image tool returned a PNG ({result.GeneratedImage!.Data.Length:N0} bytes). No Discord message was sent.");
+}
+
+if (args.Contains("--live-openai-edit"))
+{
+    // Explicit opt-in: one real edit of the bot's existing Casino Cat asset.
+    var settings = ChatModelSettings.Load(Path.GetFullPath("NuttyBot/chat.local.json"));
+    using var http = new HttpClient { BaseAddress = new Uri("https://api.openai.com/v1/"), Timeout = TimeSpan.FromMinutes(5) };
+    using var live = new OpenAIChatClient(settings, http,
+        () => Environment.GetEnvironmentVariable("OPENAI_API_KEY") ?? Environment.GetEnvironmentVariable("OPENAI_API_KEY", EnvironmentVariableTarget.User));
+    byte[] reference = await File.ReadAllBytesAsync("NuttyBot/Assets/1.png");
+    var result = await live.ReplyWithImageAsync([new("user", "Put a wizard hat on this cat. Keep the rest of the picture unchanged. Return one image.",
+        InputImages: [new ChatImageInput("image/png", reference)])], "nuttybot-integration-check", CancellationToken.None);
+    Require(result.GeneratedImage is { Data.Length: > 8 }, "Live edit tool returned PNG bytes");
+    Console.WriteLine($"PASS: OpenAI edited a reference image and returned a PNG ({result.GeneratedImage!.Data.Length:N0} bytes). No Discord message was sent.");
+}
 
 static async Task CheckChatAsync()
 {
@@ -167,235 +205,60 @@ static async Task CheckEmptyRepliesAsync()
     }
 }
 
-static async Task CheckShopToolAsync()
-{
-    int modelCalls = 0;
-    int apiCalls = 0;
-    using var modelHttp = CreateHttp(async (request, ct) =>
-    {
-        using var json = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
-        var body = json.RootElement;
-        Require(body.GetProperty("keep_alive").GetInt32() == 0, "Every model hop must unload independently");
-        if (++modelCalls == 1)
-        {
-            Require(body.GetProperty("tools")[0].GetProperty("function").GetProperty("name").GetString() == "get_fortnite_shop", "Shop tool advertised");
-            return ToolResponse("");
-        }
-        Require(modelCalls == 2 && !body.TryGetProperty("tools", out _), "Caption cannot recurse into further tools");
-        var messages = body.GetProperty("messages").EnumerateArray().ToArray();
-        Require(messages.Any(message => message.TryGetProperty("tool_calls", out _)), "Assistant tool call preserved");
-        var tool = messages.Single(message => message.GetProperty("role").GetString() == "tool");
-        Require(tool.GetProperty("tool_name").GetString() == "get_fortnite_shop", "Tool response associated with the call");
-        using var summary = JsonDocument.Parse(tool.GetProperty("content").GetString()!);
-        Require(summary.RootElement.GetProperty("matchingOffers").GetInt32() == 6, "Compact verified summary");
-        return JsonResponse("""{"message":{"content":"Here you go."}}""");
-    });
-    using var shopHttp = CreateHttp((request, _) =>
-    {
-        apiCalls++;
-        Require(request.Method == HttpMethod.Get && request.RequestUri!.PathAndQuery == "/v2/shop?language=en", "Fixed read-only shop endpoint");
-        Require(request.Headers.Authorization is null, "Shop requires no credentials");
-        return Task.FromResult(JsonResponse(ShopFixture()));
-    });
-    using var ollama = new OllamaChatClient(modelHttp);
-    using var shop = new FortniteShopClient(shopHttp);
-    var turn = await new FortniteShopChat(ollama, shop).ReplyAsync([new("user", "What's in the Fortnite shop?")], CancellationToken.None);
-    Require(turn.Text == "Here you go." && turn.Shop?.Offers.Count == 6 && apiCalls == 1, "Verified listing returned beside caption");
-    Require(turn.HistoryText.Contains("Historical tool result") && turn.HistoryText.Length < 1900, "History stays compact and dated");
-    string description = turn.Shop!.Description;
-    Require(description.Contains("Test Bundle") && description.Contains("2,000 V-Bucks"), "Real names and prices rendered directly");
-}
-
 static async Task CheckNormalChatAsync()
 {
     using var modelHttp = CreateHttp((_, _) => Task.FromResult(JsonResponse("""{"message":{"content":"alright?"}}""")));
-    using var shopHttp = CreateHttp((_, _) => throw new Exception("Normal chat must not fetch the shop"));
     using var ollama = new OllamaChatClient(modelHttp);
-    using var shop = new FortniteShopClient(shopHttp);
-    var turn = await new FortniteShopChat(ollama, shop).ReplyAsync([new("user", "hey")], CancellationToken.None);
-    Require(turn.Shop is null && turn.Text == "alright?", "Normal chat unchanged");
+    var turn = await new ConversationChat(ollama).ReplyAsync([new("user", "hey")], CancellationToken.None);
+    Require(turn.Text == "alright?", "Normal chat unchanged");
 }
 
-static Task CheckShopParsingAsync()
+static async Task CheckRemovedShopAsync()
 {
-    var shop = ParseFixture();
-    Require(shop.Offers.Count == 6, "Duplicate offer ID removed, distinct offers retained");
-    var bundle = shop.Offers.Single(offer => offer.Name == "Test Bundle");
-    Require(bundle.Price == 2000 && bundle.Items.SequenceEqual(new[] { "Test Outfit", "Test Back Bling" }), "Bundle price belongs to complete bundle");
-    Require(shop.Offers.Any(offer => offer.Name == "Test Song") && shop.Offers.Any(offer => offer.Name == "Test Car") &&
-            shop.Offers.Any(offer => offer.Name == "Test Guitar") && shop.Offers.Any(offer => offer.Name == "Test LEGO Kit"), "All supported cosmetic families included");
-    Require(shop.Offers.Single(offer => offer.Name == "Test Car").Price is null, "Missing prices are not made up");
-    Require(shop.Offers.Single(offer => offer.Name == "Test Guitar").Price == 0, "A real zero price is preserved");
-    return Task.CompletedTask;
-}
-
-static Task CheckShopFiltersAsync()
-{
-    var shop = ParseFixture();
-    var included = FortniteShopListing.Create(shop, "BACK BLING");
-    Require(included.Offers.Count == 1 && included.Offers[0].Name == "Test Bundle" && included.Offers[0].Price == 2000, "Included item search retains bundle identity and price");
-    Require(FortniteShopListing.Create(shop, "skins").Offers.Count == 2, "Skin alias matches outfits");
-    Require(FortniteShopListing.Create(shop, "Festival").Offers.Count == 2, "Section search");
-    var none = FortniteShopListing.Create(shop, "Not A Real Item");
-    Require(none.Offers.Count == 0 && none.Description.Contains("No offers matched"), "No matches is a successful lookup, not an outage");
-    return Task.CompletedTask;
-}
-
-static Task CheckShopStaticAsync()
-{
-    var offers = Enumerable.Range(0, 300).Select(index => new FortniteShopOffer(
-        $"Offer-{index:D4}", 1500, "Test section", [], [])).ToArray();
-    var snapshot = new FortniteShopSnapshot(DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, offers);
-    var listing = FortniteShopListing.Create(snapshot, "");
-    Require(listing.DisplayedOffers == 12 && listing.Description.Length <= 3400, "Bounded static Discord preview");
-    Require(listing.Description.Contains("Showing 12 of 300 offers") && listing.Description.Contains("Open shop"), "Overflow is explicit without pagination");
-    Require(listing.Description.Contains("Addition dates are unavailable") && listing.LatestBatchDate is null, "Missing timestamps do not invent a latest batch");
-    Require(listing.Description.Contains("1,500 V-Bucks"), "Invariant price formatting");
-    var longOffer = new FortniteShopOffer(string.Concat(Enumerable.Repeat("🐈", 2500)), null, "Long names", [], []);
-    var longListing = FortniteShopListing.Create(snapshot with { Offers = new[] { longOffer } }, "");
-    Require(longListing.Description.Length <= 3400 && !char.IsHighSurrogate(longListing.Description[^1]) && !char.IsLowSurrogate(longListing.Description[0]), "Oversized names fit a static panel without breaking Unicode pairs");
-    Require(longListing.Description.Contains("price unavailable"), "Missing price labelled honestly");
-    Require(FortniteShopListing.Escape("**Hi**\n<@123>").Contains("\\*\\*Hi\\*\\* \\<@123\\>"), "API names cannot inject Markdown markup");
-    return Task.CompletedTask;
-}
-
-static Task CheckLatestShopBatchAsync()
-{
-    using var json = JsonDocument.Parse("""
-        {"status":200,"data":{"date":"2026-11-21T00:00:00Z","entries":[
-          {"offerId":"old","devName":"Older Outfit","finalPrice":500,"inDate":"2026-11-19T00:00:00Z"},
-          {"offerId":"new1","devName":"Newest Outfit","finalPrice":1500,"inDate":"2026-11-21T00:00:00Z"},
-          {"offerId":"new2","devName":"Newest Emote","finalPrice":500,"inDate":"2026-11-21T01:00:00+01:00"},
-          {"offerId":"unknown","devName":"Undated Offer","finalPrice":1000,"inDate":null}
-        ]}}
-        """);
-    var snapshot = FortniteShopClient.Parse(json.RootElement, DateTimeOffset.UtcNow);
-    var latest = FortniteShopListing.Create(snapshot, "");
-    Require(latest.Offers.Count == 2 && latest.DisplayedOffers == 2, "All offers tied for the newest timestamp are selected");
-    Require(latest.LatestBatchDate == DateTimeOffset.Parse("2026-11-21T00:00:00Z"), "Shop addition timestamp parsed from API");
-    Require(latest.Description.Contains("Newest Outfit") && latest.Description.Contains("Newest Emote") &&
-            !latest.Description.Contains("Older Outfit") && !latest.Description.Contains("Undated Offer"), "Older batches excluded from broad widget");
-    var search = FortniteShopListing.Create(snapshot, "Older Outfit");
-    Require(search.Offers.Count == 1 && search.Offers[0].Name == "Older Outfit", "Specific item availability still searches the full current shop");
-    var empty = FortniteShopListing.Create(snapshot with { Offers = Array.Empty<FortniteShopOffer>() }, "");
-    Require(empty.Offers.Count == 0 && empty.LatestBatchDate is null && empty.Description.Contains("empty shop"), "Empty shop handled without a maximum-timestamp error");
-    return Task.CompletedTask;
-}
-
-static async Task CheckShopCacheAsync()
-{
-    var clock = new CheckClock(DateTimeOffset.Parse("2026-11-21T12:00:00Z"));
-    int calls = 0;
-    using var http = CreateHttp((_, _) => Task.FromResult(++calls == 1
-        ? JsonResponse(ShopFixture()) : new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)));
-    using var shop = new FortniteShopClient(http, clock);
-    var first = await shop.GetAsync(CancellationToken.None);
-    var second = await shop.GetAsync(CancellationToken.None);
-    Require(ReferenceEquals(first, second) && calls == 1, "Brief cache avoids redundant requests");
-    clock.Advance(TimeSpan.FromSeconds(61));
-    await ExpectAsync<HttpRequestException>(() => shop.GetAsync(CancellationToken.None));
-    Require(calls == 2, "Expired cache does not silently substitute stale data on failure");
-}
-
-static async Task CheckShopMidnightAsync()
-{
-    var clock = new CheckClock(DateTimeOffset.Parse("2026-11-21T23:59:55Z"));
-    int calls = 0;
-    using var http = CreateHttp((_, _) => { calls++; return Task.FromResult(JsonResponse(ShopFixture())); });
-    using var shop = new FortniteShopClient(http, clock);
-    await shop.GetAsync(CancellationToken.None);
-    clock.Advance(TimeSpan.FromSeconds(10));
-    await shop.GetAsync(CancellationToken.None);
-    Require(calls == 2, "UTC date change invalidates cache before the 60-second TTL");
-}
-
-static async Task CheckInvalidShopAsync()
-{
-    foreach (string body in new[] { "{}", """{"status":"200","data":{}}""", """{"status":200,"data":{"date":"not a date","entries":[]}}""", """{"status":200,"data":{"date":"2026-11-21T00:00:00Z","entries":null}}""" })
+    const string prompt = "what's in the Fortnite shop right now?";
+    foreach (bool cloud in new[] { false, true })
     {
         int calls = 0;
-        using var http = CreateHttp((_, _) => Task.FromResult(JsonResponse(++calls == 1 ? body : ShopFixture())));
-        using var shop = new FortniteShopClient(http);
-        await ExpectAsync<InvalidDataException>(() => shop.GetAsync(CancellationToken.None));
-        Require((await shop.GetAsync(CancellationToken.None)).Offers.Count == 6 && calls == 2, "Invalid result never cached");
+        using var http = CreateHttp(async (request, ct) =>
+        {
+            calls++;
+            using var json = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+            var body = json.RootElement;
+            Require(!body.TryGetProperty("tools", out _) && !body.TryGetProperty("include", out _) &&
+                !body.TryGetProperty("parallel_tool_calls", out _), "Normal requests offer no lookup tools or tool continuation settings");
+            var messages = body.GetProperty(cloud ? "input" : "messages");
+            Require(messages[messages.GetArrayLength() - 1].GetProperty("content").GetString() == prompt, "Current user question is preserved");
+            return cloud ? OpenAIResponse("I can't look up the live shop.") : JsonResponse("""{"message":{"content":"I can't look up the live shop."}}""");
+        });
+        using IChatClient model = cloud ? new OpenAIChatClient(new() { Provider = "OpenAI" }, http, () => "test-key") : new OllamaChatClient(http);
+        var turn = await new ConversationChat(model).ReplyAsync([new("user", prompt)], CancellationToken.None);
+        Require(calls == 1 && turn.Text == "I can't look up the live shop." && turn.GeneratedImage is null && !turn.ContainsBibleVerse,
+            "One ordinary reply without a widget, image or external lookup");
     }
 }
 
-static async Task CheckShopFailureAsync()
+static async Task CheckUnsupportedCallsAsync()
 {
-    foreach (var status in new[] { HttpStatusCode.TooManyRequests, HttpStatusCode.NotFound, HttpStatusCode.ServiceUnavailable })
-    {
-        int modelCalls = 0;
-        using var modelHttp = CreateHttp((_, _) => { modelCalls++; return Task.FromResult(ToolResponse("")); });
-        using var shopHttp = CreateHttp((_, _) => Task.FromResult(new HttpResponseMessage(status)));
-        using var ollama = new OllamaChatClient(modelHttp);
-        using var shop = new FortniteShopClient(shopHttp);
-        var turn = await new FortniteShopChat(ollama, shop).ReplyAsync([new("user", "shop?")], CancellationToken.None);
-        Require(turn.Shop is null && turn.Text.Contains("couldn't check the Fortnite shop") && modelCalls == 1, "API failure does not become invented stock or a missing-model error");
-    }
-}
-
-static async Task CheckCaptionFailureAsync()
-{
-    int modelCalls = 0;
-    using var modelHttp = CreateHttp((_, _) => Task.FromResult(++modelCalls == 1 ? ToolResponse("") : new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)));
-    using var shopHttp = CreateHttp((_, _) => Task.FromResult(JsonResponse(ShopFixture())));
-    using var ollama = new OllamaChatClient(modelHttp);
-    using var shop = new FortniteShopClient(shopHttp);
-    var turn = await new FortniteShopChat(ollama, shop).ReplyAsync([new("user", "shop?")], CancellationToken.None);
-    Require(turn.Shop?.Offers.Count == 6 && turn.Text.Contains("shop listing"), "Successful lookup survives caption failure");
-}
-
-static async Task CheckRejectedToolsAsync()
-{
-    foreach (string call in new[]
-    {
-        """{"function":{"name":"run_command","arguments":{"command":"bad"}}}""",
-        """{"function":{"name":"get_fortnite_shop","arguments":{"query":123}}}""",
-        """{"function":{"name":"get_fortnite_shop","arguments":[]}}""",
-        JsonSerializer.Serialize(new { function = new { name = "get_fortnite_shop", arguments = new { query = new string('x', 101) } } })
-    })
-    {
-        using var modelHttp = CreateHttp((_, _) => Task.FromResult(JsonResponse("{\"message\":{\"tool_calls\":[" + call + "]}}")));
-        using var shopHttp = CreateHttp((_, _) => throw new Exception("Rejected tool must not reach the API"));
-        using var ollama = new OllamaChatClient(modelHttp);
-        using var shop = new FortniteShopClient(shopHttp);
-        var turn = await new FortniteShopChat(ollama, shop).ReplyAsync([new("user", "shop?")], CancellationToken.None);
-        Require(turn.Shop is null && turn.Text.Length > 0, "Unsupported tool or malformed query handled without executing");
-    }
-}
-
-static async Task CheckShopCancellationAsync()
-{
-    var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-    using var modelHttp = CreateHttp((_, _) => Task.FromResult(ToolResponse("")));
-    using var shopHttp = CreateHttp(async (_, ct) =>
-    {
-        started.SetResult();
-        await Task.Delay(Timeout.Infinite, ct);
-        return JsonResponse(ShopFixture());
-    });
-    using var ollama = new OllamaChatClient(modelHttp);
-    using var shop = new FortniteShopClient(shopHttp);
-    using var cancellation = new CancellationTokenSource();
-    var task = new FortniteShopChat(ollama, shop).ReplyAsync([new("user", "shop?")], cancellation.Token);
-    await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
-    await cancellation.CancelAsync();
-    await ExpectAsync<OperationCanceledException>(() => task);
+    using var localHttp = CreateHttp((_, _) => Task.FromResult(JsonResponse("""{"message":{"content":"","tool_calls":[{"function":{"name":"unsupported","arguments":{}}}]}}""")));
+    using var local = new OllamaChatClient(localHttp);
+    await ExpectAsync<InvalidOperationException>(() => local.ReplyAsync([new("user", "hello")], CancellationToken.None));
+    using var cloudHttp = CreateHttp((_, _) => Task.FromResult(JsonResponse("""{"status":"completed","output":[{"type":"function_call","name":"unsupported","arguments":"{}","call_id":"call_1"}]}""")));
+    using var cloud = new OpenAIChatClient(new() { Provider = "OpenAI" }, cloudHttp, () => "test-key");
+    await ExpectAsync<InvalidOperationException>(() => cloud.ReplyAsync([new("user", "hello")], CancellationToken.None));
 }
 
 static Task CheckCreativeStylesAsync()
 {
     foreach (string request in new[] { "write a poem about autumn", "can you compose a song about finding myself?", "make me a haiku about rain", "a poem about space", "rewrite this as a rap", "give me lyrics about leaving home", "can we get a poem about a little yellow alien named gio", "could I have a song about the moon", "may we hear a haiku about rain", "a short poem about rain" })
         Require(ChatReplyStyle.For([new("user", request)]).MaxOutputTokens == 1024, $"Creative request: {request}");
-    foreach (string request in new[] { "hey", "what's your favourite song?", "how do I write a song?", "what's in the Fortnite shop?", "that poem was nice" })
+    foreach (string request in new[] { "hey", "what's your favourite song?", "how do I write a song?", "what is your favourite colour?", "that poem was nice" })
         Require(ChatReplyStyle.For([new("user", request)]).MaxOutputTokens == 256, $"Ordinary conversation: {request}");
     var revision = ChatReplyStyle.For([
         new("user", "write a song about leaving home"), new("assistant", "[Verse 1]\n..."),
         new("user", "make it sadder"), new("assistant", "[Verse 1]\n..."), new("user", "shorten it")]);
     Require(revision.Instructions!.Contains("singable lyrics"), "Consecutive revisions retain song guidance");
     var reset = ChatReplyStyle.For([
-        new("user", "write a poem about rain"), new("assistant", "..."), new("user", "what's in the Fortnite shop?")]);
+        new("user", "write a poem about rain"), new("assistant", "..."), new("user", "what is your favourite colour?")]);
     Require(reset.MaxOutputTokens == 256, "A new topic resets the writing budget");
     Require(ChatReplyStyle.For([new("user", "make it shorter")]).MaxOutputTokens == 256, "A revision without writing context stays normal chat");
     return Task.CompletedTask;
@@ -410,7 +273,7 @@ static async Task CheckCreativeGenerationAsync()
         var body = json.RootElement;
         Require(body.GetProperty("options").GetProperty("num_predict").GetInt32() == 1024, "Creative output budget");
         Require(body.GetProperty("options").GetProperty("temperature").GetDouble() == 0.9, "Creative sampling");
-        Require(!body.TryGetProperty("tools", out _), "Creative writing never advertises the shop tool");
+        Require(!body.TryGetProperty("tools", out _), "Creative writing uses a text-only request");
         Require(body.GetProperty("options").GetProperty("num_ctx").GetInt32() == 4096 &&
                 body.GetProperty("keep_alive").GetInt32() == 0, "Context and GPU unloading retained");
         var messages = body.GetProperty("messages").EnumerateArray().ToArray();
@@ -422,12 +285,10 @@ static async Task CheckCreativeGenerationAsync()
         Require(messages[^1].GetProperty("content").GetString() == "write a song about leaving home", "Subject passed intact");
         return JsonResponse(JsonSerializer.Serialize(new { message = new { content = lyrics } }));
     });
-    using var shopHttp = CreateHttp((_, _) => throw new Exception("A fictional song must not fetch shop data"));
     using var ollama = new OllamaChatClient(modelHttp);
-    using var shop = new FortniteShopClient(shopHttp);
-    var turn = await new FortniteShopChat(ollama, shop).ReplyAsync(
+    var turn = await new ConversationChat(ollama).ReplyAsync(
         [new("system", "Be a mischievous cat."), new("user", "write a song about leaving home")], CancellationToken.None);
-    Require(turn.Text == lyrics.Trim() && turn.Text.Length > 1900 && turn.Shop is null, "Complete generated work reaches the message formatter");
+    Require(turn.Text == lyrics.Trim() && turn.Text.Length > 1900, "Complete generated work reaches the message formatter");
     Require(!turn.ContainsBibleVerse, "Original lyrics with verse headings do not attach the Bible picture");
 }
 
@@ -458,45 +319,6 @@ static Task CheckCreativeHistoryAsync()
     return Task.CompletedTask;
 }
 
-static async Task CheckGioPoemRoutingAsync()
-{
-    const string prompt = "can we get a poem about a little yellow alien named gio";
-    const string poem = "Gio crossed the velvet night,\nA little spark of yellow light.";
-    var messages = new List<ChatMessage>
-    {
-        new("system", "You are Nutty Bot. You can check the current Fortnite shop using get_fortnite_shop."),
-        new("user", "what's in the Fortnite shop?"),
-        new("assistant", "[Historical tool result: The bot will show every matching offer and its price in a separate paginated panel.]"),
-        new("user", prompt)
-    };
-    int calls = 0;
-    using var modelHttp = CreateHttp(async (request, ct) =>
-    {
-        calls++;
-        using var json = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
-        var body = json.RootElement;
-        Require(body.GetProperty("options").GetProperty("num_predict").GetInt32() == 1024, "Exact reported wording activates writing mode");
-        // Simulate the reported model mistake whenever a shop tool is offered.
-        // The fixed request must take the other path regardless of shop history.
-        if (body.TryGetProperty("tools", out _))
-            return ToolResponse("gio");
-        Require(body.GetProperty("messages").EnumerateArray().Any(message =>
-            message.GetProperty("role").GetString() == "system" &&
-            message.GetProperty("content").GetString()!.Contains("This turn is text-only")), "Writing overrides earlier tool instructions");
-        return JsonResponse(JsonSerializer.Serialize(new { message = new { content = poem } }));
-    });
-    using var shopHttp = CreateHttp((_, _) => throw new Exception("A poem request must never reach Fortnite-API"));
-    using var ollama = new OllamaChatClient(modelHttp);
-    using var shop = new FortniteShopClient(shopHttp);
-    var chat = new FortniteShopChat(ollama, shop);
-    var turn = await chat.ReplyAsync(messages, CancellationToken.None);
-    Require(turn.Shop is null && turn.Text == poem && calls == 1, "Poem returned directly without tool selection or a shop caption");
-    messages.Add(new("assistant", poem));
-    messages.Add(new("user", "make it funnier"));
-    var revision = await chat.ReplyAsync(messages, CancellationToken.None);
-    Require(revision.Shop is null && revision.Text == poem && calls == 2, "Poem revisions retain the text-only path");
-}
-
 static async Task CheckBibleChatAsync()
 {
     foreach (string prompt in new[] { "give me a Bible verse", "something from scripture for when I feel lost", "another one please", "write a poem including John 11:35" })
@@ -510,12 +332,10 @@ static async Task CheckBibleChatAsync()
             Require(json.RootElement.GetProperty("messages")[0].GetProperty("content").GetString()!.Contains(BibleVerseReply.Marker), "Qwen receives semantic delivery instructions");
             return JsonResponse(JsonSerializer.Serialize(new { message = new { content = verse + "\n" + BibleVerseReply.Marker } }));
         });
-        using var shopHttp = CreateHttp((_, _) => throw new Exception("Scripture must not contact Fortnite-API"));
         using var ollama = new OllamaChatClient(modelHttp);
-        using var shop = new FortniteShopClient(shopHttp);
-        var chat = new FortniteShopChat(ollama, shop);
+        var chat = new ConversationChat(ollama);
         var turn = await chat.ReplyAsync([new("system", "Be Nutty Bot."), new("user", prompt)], CancellationToken.None);
-        Require(turn.ContainsBibleVerse && turn.Shop is null, "Actual answer determines image delivery even without a Bible keyword");
+        Require(turn.ContainsBibleVerse, "Actual answer determines image delivery even without a Bible keyword");
         Require(turn.Text == verse && turn.HistoryText == verse && calls == 1, "Marker removed from public reply and history without another model call");
     }
 }
@@ -551,23 +371,6 @@ static Task CheckBibleInstructionsAsync()
     var withoutSystem = BibleVerseReply.Configure([new("user", "hello")]);
     Require(withoutSystem.Count == 2 && withoutSystem[0].Role == "system" && withoutSystem[1].Content == "hello", "System instructions inserted when absent");
     return Task.CompletedTask;
-}
-
-static async Task CheckBibleShopCaptionAsync()
-{
-    foreach (bool validCaption in new[] { true, false })
-    {
-        int calls = 0;
-        using var modelHttp = CreateHttp((_, _) => Task.FromResult(++calls == 1 ? ToolResponse("") :
-            JsonResponse(JsonSerializer.Serialize(new { message = new { content = validCaption
-                ? "John 11:35 (KJV)\nJesus wept.\n" + BibleVerseReply.Marker : BibleVerseReply.Marker } }))));
-        using var shopHttp = CreateHttp((_, _) => Task.FromResult(JsonResponse(ShopFixture())));
-        using var ollama = new OllamaChatClient(modelHttp);
-        using var shop = new FortniteShopClient(shopHttp);
-        var turn = await new FortniteShopChat(ollama, shop).ReplyAsync([new("user", "shop and scripture please")], CancellationToken.None);
-        Require(turn.Shop is not null && !turn.Text.Contains(BibleVerseReply.Marker) && !turn.HistoryText.Contains(BibleVerseReply.Marker), "Shop remains available without public or historical metadata");
-        Require(turn.ContainsBibleVerse == validCaption, "Only actual verse caption requests a picture");
-    }
 }
 
 static async Task CheckSermonsAsync()
@@ -660,7 +463,7 @@ static Task CheckScriptureStyleAsync()
     }
     foreach (string prompt in new[] { "write a poem about the Bible", "write a song including a Bible verse", "write a verse about a little cat" })
         Require(ChatReplyStyle.For([new("user", prompt)]).MaxOutputTokens == 1024, "Explicit creative writing still works");
-    Require(ChatReplyStyle.For([new("user", "shop and scripture please")]) == ChatReplyStyle.Conversation, "Mixed shop requests can still use the existing tool");
+    Require(ChatReplyStyle.For([new("user", "a verse of scripture please")]) == ChatReplyStyle.Scripture, "Scripture requests keep the full verse budget");
     return Task.CompletedTask;
 }
 
@@ -680,7 +483,7 @@ static async Task CheckMissingVerseRecoveryAsync()
             calls++;
             using var json = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
             var body = json.RootElement;
-            Require(!body.TryGetProperty("tools", out _) && body.GetProperty("options").GetProperty("num_predict").GetInt32() >= 512, "Scripture and correction cannot call the shop and have room for the verse");
+            Require(!body.TryGetProperty("tools", out _) && body.GetProperty("options").GetProperty("num_predict").GetInt32() >= 512, "Scripture and correction stay text-only with room for the verse");
             if (calls == 2)
             {
                 Require(body.GetProperty("messages").EnumerateArray().Any(message => message.GetProperty("content").GetString()!.Contains("omitted the verse")), "Correction identifies missing verse text");
@@ -689,10 +492,8 @@ static async Task CheckMissingVerseRecoveryAsync()
             }
             return JsonResponse(JsonSerializer.Serialize(new { message = new { content = calls == 1 ? raw : completed + "\n" + BibleVerseReply.Marker } }));
         });
-        using var shopHttp = CreateHttp((_, _) => throw new Exception("Bible completion must not fetch the shop"));
         using var ollama = new OllamaChatClient(modelHttp);
-        using var shop = new FortniteShopClient(shopHttp);
-        var turn = await new FortniteShopChat(ollama, shop).ReplyAsync([new("user", "give me a bible verse")], CancellationToken.None);
+        var turn = await new ConversationChat(ollama).ReplyAsync([new("user", "give me a bible verse")], CancellationToken.None);
         Require(calls == 2 && turn.Text == completed && turn.HistoryText == completed && turn.ContainsBibleVerse, "Only the complete corrected reply reaches image/audio delivery and history");
         Require(string.Concat(ChatReplyText.SplitForDiscord(turn.Text)) == completed, "Discord message splitting retains the actual quotation");
     }
@@ -708,10 +509,8 @@ static async Task CheckMissingVerseFailureAsync()
         calls++;
         return Task.FromResult(JsonResponse(JsonSerializer.Serialize(new { message = new { content = bad } })));
     });
-    using var shopHttp = CreateHttp((_, _) => throw new Exception("Must not reach shop"));
     using var ollama = new OllamaChatClient(modelHttp);
-    using var shop = new FortniteShopClient(shopHttp);
-    var turn = await new FortniteShopChat(ollama, shop).ReplyAsync([new("user", "give me a bible verse")], CancellationToken.None);
+    var turn = await new ConversationChat(ollama).ReplyAsync([new("user", "give me a bible verse")], CancellationToken.None);
     Require(calls == 2 && !turn.ContainsBibleVerse && turn.Text.Contains("couldn't recall"), "One bounded retry followed by a clear text failure without misleading media");
 }
 
@@ -724,39 +523,128 @@ static async Task CheckReferenceOnlyRequestsAsync()
         calls++;
         return Task.FromResult(JsonResponse(JsonSerializer.Serialize(new { message = new { content = reference + "\n" + BibleVerseReply.Marker } })));
     });
-    using var shopHttp = CreateHttp((_, _) => throw new Exception("Must not reach shop"));
     using var ollama = new OllamaChatClient(modelHttp);
-    using var shop = new FortniteShopClient(shopHttp);
-    var turn = await new FortniteShopChat(ollama, shop).ReplyAsync([new("user", "give me only the reference for a Bible verse about hope")], CancellationToken.None);
+    var turn = await new ConversationChat(ollama).ReplyAsync([new("user", "give me only the reference for a Bible verse about hope")], CancellationToken.None);
     Require(calls == 1 && turn.Text == reference && !turn.ContainsBibleVerse, "Explicit reference-only request is honored without speech, GIF or an unnecessary retry");
 }
 
-static HttpResponseMessage ToolResponse(string query)
-    => JsonResponse(JsonSerializer.Serialize(new { message = new
-    {
-        content = "", tool_calls = new[] { new { function = new
-        {
-            name = "get_fortnite_shop", arguments = new { query }
-        } } }
-    } }));
-
-static FortniteShopSnapshot ParseFixture()
+static async Task CheckOpenAITextAsync()
 {
-    using var json = JsonDocument.Parse(ShopFixture());
-    return FortniteShopClient.Parse(json.RootElement, DateTimeOffset.UtcNow);
+    int calls = 0;
+    const string secret = "test-secret-must-not-appear-in-payload";
+    using var http = CreateHttp(async (request, ct) =>
+    {
+        calls++;
+        Require(request.RequestUri!.AbsolutePath.EndsWith("/responses"), "Responses endpoint");
+        Require(request.Headers.Authorization?.Scheme == "Bearer" && request.Headers.Authorization.Parameter == secret, "Key is only in authorization header");
+        string raw = await request.Content!.ReadAsStringAsync(ct);
+        Require(!raw.Contains(secret), "Secret is absent from payload and conversation");
+        using var json = JsonDocument.Parse(raw);
+        var body = json.RootElement;
+        Require(body.GetProperty("model").GetString() == "gpt-6.2-sol", "Configured regular API model");
+        Require(!body.GetProperty("store").GetBoolean() && !body.GetProperty("stream").GetBoolean(), "Application manages history and asks for one result");
+        Require(body.GetProperty("reasoning").GetProperty("effort").GetString() == "low", "Bounded reasoning effort");
+        Require(body.GetProperty("max_output_tokens").GetInt32() == 2048, "Output includes a bounded reasoning budget");
+        Require(!body.TryGetProperty("tools", out _) && !body.TryGetProperty("keep_alive", out _) && !body.TryGetProperty("temperature", out _), "Provider-specific parameters do not leak between backends");
+        var input = body.GetProperty("input");
+        Require(input[0].GetProperty("role").GetString() == "developer" && input[0].GetProperty("content").GetString() == "Casino Cat personality.", "System personality maps to developer instructions");
+        Require(input[1].GetProperty("role").GetString() == "assistant" && input[2].GetProperty("content").GetString() == "Hello!", "History and user text preserved");
+        return OpenAIResponse("Hi there!");
+    });
+    using var model = new OpenAIChatClient(new() { Provider = "OpenAI" }, http, () => secret);
+    string reply = await model.ReplyAsync([new("system", "Casino Cat personality."), new("assistant", "Earlier reply."), new("user", "Hello!")], CancellationToken.None);
+    await model.UnloadAsync(CancellationToken.None);
+    Require(reply == "Hi there!" && calls == 1 && !model.IsLocal, "Cloud replies never load or unload Ollama");
 }
 
-static string ShopFixture() => """
-    {"status":200,"data":{"date":"2026-11-21T00:00:00Z","entries":[
-      {"offerId":"bundle","finalPrice":2000,"regularPrice":3000,"bundle":{"name":"Test Bundle"},"layout":{"name":"Featured"},"brItems":[{"id":"outfit","name":"Test Outfit","type":{"value":"outfit"}},{"id":"backbling","name":"Test Back Bling","type":{"value":"backpack"}}]},
-      {"offerId":"bundle","finalPrice":2000,"bundle":{"name":"Test Bundle"},"brItems":[{"name":"Test Outfit"}]},
-      {"offerId":"outfit","finalPrice":1500,"bundle":null,"layout":{"name":"Featured"},"brItems":[{"id":"outfit","name":"Test Outfit","type":{"value":"outfit"}}]},
-      {"offerId":"track","finalPrice":500,"layout":{"name":"Festival"},"tracks":[{"id":"track","title":"Test Song"}]},
-      {"offerId":"car","finalPrice":null,"layout":null,"cars":[{"id":"car","name":"Test Car"}]},
-      {"offerId":"instrument","finalPrice":0,"layout":{"name":"Festival"},"instruments":[{"id":"instrument","name":"Test Guitar"}]},
-      {"offerId":"lego","finalPrice":800,"layout":{"name":"LEGO"},"legoKits":[{"id":"lego","name":"Test LEGO Kit"}]}
-    ]}}
-    """;
+static async Task CheckOpenAIErrorsAsync()
+{
+    foreach (var (status, code) in new[]
+    {
+        (HttpStatusCode.TooManyRequests, "credit_balance_exhausted"),
+        (HttpStatusCode.TooManyRequests, "api_key_spend_limit_exceeded"),
+        (HttpStatusCode.Unauthorized, "invalid_api_key"),
+        (HttpStatusCode.Forbidden, "insufficient_permissions")
+    })
+    {
+        int calls = 0;
+        using var http = CreateHttp((_, _) =>
+        {
+            calls++;
+            return Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent(JsonSerializer.Serialize(new { error = new { code, message = "sensitive key fragment: sk-NEVER-LOG-THIS" } })) });
+        });
+        using var model = new OpenAIChatClient(new() { Provider = "OpenAI" }, http, () => "test-key");
+        var error = await ExpectAsync<OpenAIRequestException>(() => model.ReplyAsync([new("user", "hello")], CancellationToken.None));
+        Require(error.StatusCode == status && error.ErrorCode == code && calls == 1, "Preserve safe billing error code without retrying");
+        Require(!error.ToString().Contains("sk-NEVER-LOG-THIS"), "Server authentication message cannot leak a key into logs");
+    }
+    using var absentHttp = CreateHttp((_, _) => throw new Exception("Missing key must not make a request"));
+    using var absent = new OpenAIChatClient(new() { Provider = "OpenAI" }, absentHttp, () => null);
+    await ExpectAsync<InvalidOperationException>(() => absent.ReplyAsync([new("user", "hello")], CancellationToken.None));
+}
+
+static async Task CheckOpenAIInvalidAsync()
+{
+    foreach (string body in new[]
+    {
+        """{"status":"incomplete","output":[{"type":"message","content":[{"type":"output_text","text":"unfinished verse"}]}]}""",
+        """{"status":"failed","output":[]}""", """{"status":"completed","output":[]}"""
+    })
+    {
+        using var http = CreateHttp((_, _) => Task.FromResult(JsonResponse(body)));
+        using var model = new OpenAIChatClient(new() { Provider = "OpenAI" }, http, () => "test-key");
+        await ExpectAsync<InvalidOperationException>(() => model.ReplyAsync([new("user", "hello")], CancellationToken.None));
+    }
+    using var refusalHttp = CreateHttp((_, _) => Task.FromResult(JsonResponse("""{"status":"completed","output":[{"type":"message","content":[{"type":"refusal","refusal":"I cannot help with that."}]}]}""")));
+    using var refusal = new OpenAIChatClient(new() { Provider = "OpenAI" }, refusalHttp, () => "test-key");
+    Require(await refusal.ReplyAsync([new("user", "hello")], CancellationToken.None) == "I cannot help with that.", "Refusals remain honest text replies");
+}
+
+static async Task CheckOpenAIScriptureAsync()
+{
+    int calls = 0;
+    using var http = CreateHttp(async (request, ct) =>
+    {
+        calls++;
+        using var json = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+        var body = json.RootElement;
+        Require(!body.TryGetProperty("tools", out _), "Bible replies remain text-only model requests");
+        var input = body.GetProperty("input");
+        string prompt = input.EnumerateArray().Last(item => item.GetProperty("role").GetString() == "user").GetProperty("content").GetString()!;
+        if (prompt.StartsWith("Book: "))
+        {
+            string book = prompt.Split('\n')[0]["Book: ".Length..];
+            return OpenAIResponse($"{book} 1:1 (KJV)\nMock verse for transport testing.\n{BibleVerseReply.Marker}");
+        }
+        return OpenAIResponse($"John 11:35\n\"Jesus wept.\"\n{BibleVerseReply.Marker}");
+    });
+    using var model = new OpenAIChatClient(new() { Provider = "OpenAI" }, http, () => "test-key");
+    var chat = await new ConversationChat(model).ReplyAsync([new("user", "give me a Bible verse")], CancellationToken.None);
+    Require(chat.Text == "John 11:35\n\"Jesus wept.\"" && chat.ContainsBibleVerse, "Chat preserves complete quotation and audio/GIF delivery flag");
+    var sermon = await new SermonChat(model, new Random(42)).ReplyAsync(CancellationToken.None);
+    Require(sermon.Text.EndsWith("\n\"Mock verse for transport testing.\"") && !sermon.Text.Contains("KJV") &&
+        sermon.ContainsBibleVerse && calls == 2, "Slash sermon quotes once, strips translation label and keeps media delivery");
+}
+
+static Task CheckChatProviderAsync()
+{
+    using var local = new ChatModelSettings().CreateClient();
+    using var cloud = new ChatModelSettings { Provider = "OpenAI" }.CreateClient();
+    Require(local.IsLocal && local.ModelName == "qwen3:8b" && !cloud.IsLocal && cloud.ModelName == "gpt-6.2-sol", "Explicit provider choice with compatible local default");
+    foreach (var invalid in new[] { new ChatModelSettings { Provider = "invalid" }, new ChatModelSettings { MaxOutputTokens = 0 }, new ChatModelSettings { ReasoningEffort = "none" } })
+    {
+        try { invalid.Validate(); throw new Exception("Invalid configuration was accepted"); }
+        catch (InvalidDataException) { }
+    }
+    return Task.CompletedTask;
+}
+
+static HttpResponseMessage OpenAIResponse(string text)
+    => JsonResponse(JsonSerializer.Serialize(new { status = "completed", output = new object[]
+    {
+        new { id = "rs_text", type = "reasoning", summary = Array.Empty<object>() },
+        new { type = "message", role = "assistant", content = new[] { new { type = "output_text", text } } }
+    } }));
 
 static HttpClient CreateHttp(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send)
     => new(new StubHandler(send)) { BaseAddress = new Uri("http://127.0.0.1:11434/") };
@@ -781,11 +669,4 @@ sealed class StubHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpRe
 {
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         => send(request, cancellationToken);
-}
-
-sealed class CheckClock(DateTimeOffset now) : TimeProvider
-{
-    private DateTimeOffset _now = now;
-    public override DateTimeOffset GetUtcNow() => _now;
-    public void Advance(TimeSpan elapsed) => _now += elapsed;
 }

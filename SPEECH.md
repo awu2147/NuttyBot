@@ -1,6 +1,6 @@
 # Sermon audio with Kokoro
 
-`/sermon` asks local Qwen for a verse, then reads that same verse using Kokoro's
+`/sermon` asks the configured chat model for a verse, then reads that same verse using Kokoro's
 `am_fenrir` voice. Its public command response contains the verse, `sermon.gif`,
 and a playable `sermon.wav` attachment. Discord still shows who requested it. The
 command puts quotation marks around the verse, preserving existing quotes, with
@@ -8,12 +8,13 @@ the reference on its own line outside the quotes.
 
 Chat replies that trigger `sermon.gif` also generate `sermon.wav` from the entire
 response, including any explanation around the verse. They use the same Fenrir
-voice, CPU settings and pitch adjustment. Chat keeps Qwen's translation labels
+voice, CPU settings and pitch adjustment. Chat keeps the model's translation labels
 and text formatting; the command's quote formatting applies only to `/sermon`.
 Other chat replies do not start speech generation.
 
-Speech runs on the CPU with two threads by default. Qwen's existing unload-after-
-reply behavior remains in place. The speech helper loads for one request and exits
+Speech runs on the CPU with two threads by default. When using local Qwen, its
+existing unload-after-reply behavior remains in place. OpenAI mode runs the chat
+model remotely. The speech helper loads for one request and exits
 after producing its recording; there is no separate speech server to start.
 This installation applies a +400-cent pitch shift (four semitones up) with FFmpeg's
 Rubber Band filter. Speech duration is preserved. Both synthesis and pitch shifting

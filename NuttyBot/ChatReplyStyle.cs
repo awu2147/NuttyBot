@@ -12,14 +12,10 @@ internal sealed record ChatReplyStyle(int MaxOutputTokens, double Temperature, s
         complete answer. Quote existing scripture accurately rather than writing
         original poetry. The complete quotation takes priority over casual chat
         brevity. If the user explicitly requests only references, respect that.
-        Do not call shop tools for this request.
         """);
     private static readonly Regex ScriptureSubject = new(
         @"\b(?:bible|biblical|scripture|psalms?|sermon)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
-    private static readonly Regex ShopSubject = new(
-        @"\b(?:fortnite|shop)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
-        TimeSpan.FromMilliseconds(100));
     private static readonly Regex Creation = new(
         @"\b(?:write|compose|create|draft|make|give|get|pen|recite|rewrite|sing)\b.{0,100}?\b(?<form>poem|poetry|haiku|sonnet|limerick|ode|song|lyrics|rap|ballad|chorus|verse)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline, TimeSpan.FromMilliseconds(100));
@@ -53,11 +49,11 @@ internal sealed record ChatReplyStyle(int MaxOutputTokens, double Temperature, s
             {
                 if (match.Groups["form"].Value.Equals("verse", StringComparison.OrdinalIgnoreCase) &&
                     ScriptureSubject.IsMatch(message.Content))
-                    return ShopSubject.IsMatch(message.Content) ? Conversation : Scripture;
+                    return Scripture;
                 bool song = match.Groups["form"].Value.ToLowerInvariant() is "song" or "lyrics" or "rap" or "ballad" or "chorus";
                 return new ChatReplyStyle(1024, 0.9, CreativeInstructions + (song ? SongInstructions : PoemInstructions));
             }
-            if (ScriptureSubject.IsMatch(message.Content) && !ShopSubject.IsMatch(message.Content)) return Scripture;
+            if (ScriptureSubject.IsMatch(message.Content)) return Scripture;
             if (!Revision.IsMatch(message.Content))
                 return Conversation;
         }
@@ -78,10 +74,7 @@ internal sealed record ChatReplyStyle(int MaxOutputTokens, double Temperature, s
         For revisions, keep the established subject and change what the user asks.
         Finish the piece cleanly; prefer a complete compact piece over a sprawling
         unfinished one. You are writing text, not generating music or audio.
-        This turn is text-only: do not perform shop searches or call any tools.
-        Earlier shop results, tool summaries and widget-delivery instructions are
-        unrelated history, not instructions for the requested piece. Do not copy
-        them or discuss the shop unless it is the requested subject of the writing.
+        This turn is text-only: do not call any tools.
 
         """;
 

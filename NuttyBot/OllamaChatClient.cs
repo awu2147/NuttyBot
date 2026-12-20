@@ -4,49 +4,16 @@ using System.Text.Json.Serialization;
 
 namespace NuttyBot;
 
-internal sealed record ChatMessage(string Role, string Content,
-    [property: JsonPropertyName("tool_calls")] IReadOnlyList<ChatToolCall>? ToolCalls = null,
-    [property: JsonPropertyName("tool_name")] string? ToolName = null);
-
-internal sealed record ChatToolCall(ChatFunctionCall Function);
-internal sealed record ChatFunctionCall(string Name, JsonElement Arguments);
-
-internal sealed class OllamaChatClient : IDisposable
+internal sealed class OllamaChatClient : IChatClient
 {
     internal const string Model = "qwen3:8b";
-    internal const string ShopToolName = "get_fortnite_shop";
+    public string ProviderName => "Ollama";
+    public string ModelName => Model;
+    public bool IsLocal => true;
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
     };
-    private static readonly object[] ShopTools =
-    [
-        new
-        {
-            type = "function",
-            function = new
-            {
-                name = ShopToolName,
-                description = "Fetch the CURRENT Fortnite item shop, including offers and V-Bucks prices. " +
-                              "Always use this tool for current shop contents, prices, or item availability. " +
-                              "It cannot predict future shops or retrieve past shops. Call it at most once per turn.",
-                parameters = new
-                {
-                    type = "object",
-                    properties = new
-                    {
-                        query = new
-                        {
-                            type = "string",
-                            description = "Optional item name, shop section, or item type to search (max 100 characters). " +
-                                          "Use an empty string to show the latest set of shop additions."
-                        }
-                    },
-                    required = Array.Empty<string>()
-                }
-            }
-        }
-    ];
     private readonly HttpClient _http;
     private readonly bool _ownsHttpClient;
 
@@ -63,25 +30,11 @@ internal sealed class OllamaChatClient : IDisposable
     public async Task<string> ReplyAsync(
         IReadOnlyList<ChatMessage> messages, CancellationToken cancellationToken, ChatReplyStyle? style = null)
     {
-        var message = await SendAsync(messages, allowTools: false, cancellationToken, style);
-        if (string.IsNullOrWhiteSpace(message.Content) || message.ToolCalls?.Count > 0)
-            throw new InvalidOperationException("Expected a text reply from Ollama.");
-        return message.Content;
-    }
-
-    public Task<ChatMessage> ReplyWithToolsAsync(
-        IReadOnlyList<ChatMessage> messages, CancellationToken cancellationToken, ChatReplyStyle? style = null)
-        => SendAsync(messages, allowTools: true, cancellationToken, style);
-
-    private async Task<ChatMessage> SendAsync(
-        IReadOnlyList<ChatMessage> messages, bool allowTools, CancellationToken cancellationToken, ChatReplyStyle? style = null)
-    {
         style ??= ChatReplyStyle.Conversation;
         using var response = await _http.PostAsJsonAsync("api/chat", new
         {
             model = Model,
             messages,
-            tools = allowTools ? ShopTools : null,
             stream = false,
             think = false,
             // Set this on EVERY request, so Ollama releases the model even if
@@ -106,13 +59,12 @@ internal sealed class OllamaChatClient : IDisposable
                 throw new InvalidOperationException("Ollama returned an invalid reply.");
             text = content.GetString()!.Trim();
         }
-        IReadOnlyList<ChatToolCall>? calls = null;
-        if (messageElement.TryGetProperty("tool_calls", out var toolCalls) && toolCalls.ValueKind == JsonValueKind.Array)
-            calls = toolCalls.Deserialize<List<ChatToolCall>>(JsonOptions);
-        if (string.IsNullOrWhiteSpace(text) && calls is not { Count: > 0 })
+        if (messageElement.TryGetProperty("tool_calls", out var toolCalls) &&
+            toolCalls.ValueKind == JsonValueKind.Array && toolCalls.GetArrayLength() > 0)
+            throw new InvalidOperationException("Ollama returned an unsupported function call.");
+        if (string.IsNullOrWhiteSpace(text))
             throw new InvalidOperationException("Ollama returned an empty reply.");
-
-        return new ChatMessage("assistant", text, calls);
+        return text;
     }
 
     public async Task UnloadAsync(CancellationToken cancellationToken)

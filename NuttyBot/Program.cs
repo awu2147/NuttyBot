@@ -13,7 +13,6 @@ namespace NuttyBot
         private static DiscordSocketClient _client = null!;
         private static readonly SlotGame Slots = new();
         private static readonly DailySlotsGame DailySlots = new();
-        private static readonly FortniteShopFeature FortniteShop = new();
         private static readonly HttpClient Http = new();
         private static readonly ulong[] GuildIds =
         {
@@ -76,7 +75,7 @@ namespace NuttyBot
             _client.SelectMenuExecuted += component => DispatchInteractionAsync(() => OnSelectMenu(component), "select menu");
             _client.ButtonExecuted += component => DispatchInteractionAsync(() => OnButton(component), "button");
 
-            await using var chat = new MentionChat(FortniteShop);
+            await using var chat = new MentionChat();
             Task OnChatMessage(SocketMessage message) => DispatchInteractionAsync(
                 () => chat.HandleAsync(message, _client.CurrentUser.Id, stoppingToken), "chat message");
             Task OnBotSlashCommand(SocketSlashCommand command) => DispatchInteractionAsync(
@@ -108,7 +107,6 @@ namespace NuttyBot
                 {
                     await _client.StopAsync();
                     _client.Dispose();
-                    FortniteShop.Dispose();
                 }
             }
         }
@@ -304,9 +302,6 @@ namespace NuttyBot
 
         private static Task OnButton(SocketMessageComponent component)
         {
-            if (component.Data.CustomId.StartsWith(FortniteShopFeature.ButtonPrefix, StringComparison.Ordinal))
-                return FortniteShop.HandleButtonAsync(component);
-
             if (component.Data.CustomId.StartsWith("slotsdaily:", StringComparison.Ordinal))
                 return DailySlots.HandleButtonAsync(component);
 

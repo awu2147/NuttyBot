@@ -1,5 +1,9 @@
 # Local chat with Ollama
 
+For the hosted OpenAI option, see [OPENAI.md](OPENAI.md). Set `Provider` to `Ollama`
+in `chat.local.json` to use this local setup; an absent configuration also defaults
+to Ollama.
+
 Install Ollama and download the model once:
 
 ```powershell
@@ -13,8 +17,8 @@ and Send Messages in Threads when used in a thread. No privileged Message Conten
 intent is needed for direct mentions.
 
 The bot calls Ollama at `http://127.0.0.1:11434`. There is no API key, cloud model,
-automatic model download, or public Ollama endpoint in this integration. The
-Fortnite shop tool additionally makes an outbound HTTPS request to Fortnite-API.
+automatic model download, or public Ollama endpoint in this integration. No live
+lookups or web browsing are enabled.
 
 ## GPU memory and shutdown
 
@@ -111,62 +115,10 @@ Follow-up revisions such as `make it sadder`, `shorten it`, or `another version`
 retain writing mode while the earlier request remains in conversation history.
 Conversational requests such as `can we get a poem about ...` and `could I have
 a song about ...` also activate writing mode. Writing and revision requests use
-text-only generation: the Fortnite shop tool is not offered, even if the earlier
-conversation concerned the shop. The writing instructions explicitly override
-historical tool summaries and widget-delivery instructions.
+text-only generation.
 New unrelated messages return to ordinary chat. An oversized piece is shortened
 only in the stored history, retaining its beginning and ending with an explicit
 marker, so revisions of very long pieces may lack some middle lines.
-
-## Fortnite item shop
-
-Tag the bot with a question such as:
-
-- `@Nutty Bot what's in the Fortnite shop right now?`
-- `@Nutty Bot is Peely in the Fortnite shop?`
-- `@Nutty Bot show me the emotes in the Fortnite shop`
-
-Qwen can request the fixed `get_fortnite_shop` tool. C# fetches
-`https://fortnite-api.com/v2/shop?language=en`; no API key or additional model
-download is required. Normal chat does not fetch the shop, and no general web
-browsing or arbitrary URL/tool execution is enabled.
-
-The tool optionally accepts a literal search for an item name, included bundle
-item, section name, or item type. Skin/skins searches map to outfits. A search
-is a simple case-insensitive match, not fuzzy matching. The API supplies the
-current snapshot, not past or future rotations.
-
-Broad requests show the newest batch of offers, selected using the latest
-`inDate` (added-to-shop timestamp) reported by the API. This means the latest
-shop additions, including returning items, rather than newly released cosmetics.
-Specific item/section/type searches still check the entire current shop.
-
-The reply is a single static embed showing up to 12 offers, V-Bucks prices, bundle
-contents, API shop date and fetch time in UTC. If space runs out, it explicitly
-shows how many offers are displayed and links to the shop for the rest. Repeated offer IDs are deduplicated;
-included items keep their bundle's price rather than being presented as separately
-purchasable at that price. The model writes a short caption, while C# formats the
-actual listing directly from the API response. Shop data is kept out of the model
-context except for a compact dated summary.
-
-The bot needs **Embed Links** in the channel, in addition to its existing message
-permissions. There are no Previous/Next controls or pagination sessions. The
-Open shop URL button leads directly to Epic's shop page and does not send a bot
-interaction. Buttons on older widgets are acknowledged immediately and retire
-the old view; already expired interactions fall back to editing the bot's message
-through REST. Ask again to obtain the latest static widget.
-
-Successful API responses are cached for up to 60 seconds, with a refresh across
-UTC midnight. Failed requests never silently fall back to an expired cache. If
-the API reports an older shop date, the panel explicitly labels it as an older
-snapshot. If addition timestamps are missing entirely, it labels the preview as
-current offers rather than claiming they are the newest additions. Missing prices are labelled unavailable. A failed lookup produces a
-short error instead of an invented shop; a failed model caption still leaves the
-verified listing available.
-
-A shop request normally makes two local model calls: tool selection and the
-short caption after the lookup. Both retain `keep_alive: 0`, so Qwen unloads after
-each call. The web request does not require GPU inference.
 
 ## Bible verses and /sermon
 
@@ -208,7 +160,7 @@ exact wording and references can still be wrong. A missing or incorrect book
 reference produces an error rather than posting an unreferenced sermon.
 
 Sermons use the same generation gate and model unloading settings as chat. They
-do not call Fortnite-API or enter anyone's chat history.
+do not enter anyone's chat history.
 The existing image is attached from disk. The bot needs **Attach Files** in the
 channel; if the image is missing or attachment permission is denied, it posts the
 text and logs the issue. You can replace `sermon.gif` without restarting; development
@@ -222,11 +174,9 @@ dotnet build NuttyBot.slnx
 dotnet run --project tests/OllamaChatChecks
 ```
 
-The checks use fake HTTP handlers to verify request settings, unloading, tool
-selection and result handoff, shop parsing and filtering, latest-batch selection,
-bounded static previews, cache
-expiry/UTC reset, cancellation and error handling. They do not connect to Discord,
-Ollama or Fortnite-API.
+The checks use fake HTTP handlers to verify request settings, unloading,
+text-only chat, cancellation and error handling. They do not connect to Discord
+or a model API.
 They also cover writing-request/revision selection, generation settings, complete
 text delivery across Discord message boundaries, and bounded writing history.
 Bible checks cover direct/indirect replies, delivery-marker removal, quotation
@@ -235,8 +185,3 @@ responses. These use mocked Qwen replies, not a live model or a Bible database.
 To test the real setup, tag the running bot, wait for its reply, and check
 `ollama ps` again. Qwen should unload after each reply. Stop the bot with Ctrl+C
 to exercise graceful shutdown.
-
-For a live shop check, ask the running bot for the current Fortnite shop and
-compare its panel against the API response or Epic's shop. Confirm there are no
-Next/Previous buttons, try an item search, and confirm the original slots buttons
-still work.

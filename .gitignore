@@ -514,3 +514,6 @@ BenchmarkDotNet.Artifacts/
 
 # Machine-specific local speech configuration
 NuttyBot/speech.local.json
+
+# Machine-specific chat provider selection (API keys belong in the environment)
+NuttyBot/chat.local.json

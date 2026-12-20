@@ -7,7 +7,7 @@ internal static class BibleVerseFeature
 {
     public static SlashCommandBuilder CreateCommand() => new SlashCommandBuilder()
         .WithName(SermonChat.CommandName)
-        .WithDescription("Share a random Bible verse from Qwen");
+        .WithDescription("Share a random Bible verse");
 
     public static async Task SendAsync(IMessageChannel channel, ChatTurn turn, MessageReference? reference, CancellationToken ct, Stream? audio = null)
     {
