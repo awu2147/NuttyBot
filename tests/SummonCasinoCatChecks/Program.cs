@@ -3,6 +3,7 @@ using System.Globalization;
 
 var checks = new (string Name, Action Run)[]
 {
+    ("Each guild sees only its own numbered images and messages", CheckGuildIsolation),
     ("Missing images and missing/blank text do nothing", CheckMissingImage),
     ("A text entry without an image can be sent with or without a target", CheckTextOnly),
     ("An omitted target adds no tag or extra whitespace", CheckOptionalTarget),
@@ -19,13 +20,41 @@ foreach (var (name, run) in checks)
 }
 Console.WriteLine($"All {checks.Length} summon checks passed. No Discord connection or notifications were sent.");
 
+static void CheckGuildIsolation()
+{
+    using var fixture = new Fixture();
+    var other = new SummonCasinoCatAssets(fixture.AssetsRoot, 901550346785128458);
+    File.WriteAllText(Path.Combine(fixture.AssetsRoot, "messages.txt"), "1: Old shared text");
+    File.WriteAllBytes(Path.Combine(fixture.AssetsRoot, "1.png"), [99]);
+    File.WriteAllText(Path.Combine(fixture.Root, "messages.txt"), "1: One\n2: Two\n3: Three\n4: Four");
+    File.WriteAllBytes(Path.Combine(fixture.Root, "1.png"), [1]);
+    File.WriteAllBytes(Path.Combine(fixture.Root, "2.png"), [2]);
+    Require(fixture.Assets.IsConfigured && !other.IsConfigured, "Only configured servers register the command");
+    for (int i = 1; i <= 4; i++)
+    {
+        using var entry = fixture.Assets.Open(i);
+        Require(entry is { Caption.Length: > 0 } && (entry.Image is not null) == (i <= 2), "Nutty keeps all four entries");
+        Require(other.Open(i) is null, "Unconfigured guild cannot use Nutty or legacy files");
+    }
+    string folder = Path.Combine(fixture.AssetsRoot, "Summons", "901550346785128458");
+    Directory.CreateDirectory(folder);
+    Require(other.IsConfigured && other.Open(1) is null, "An empty server folder never falls back");
+    File.WriteAllText(Path.Combine(folder, "messages.txt"), "1: Other server");
+    File.WriteAllBytes(Path.Combine(folder, "2.png"), [42]);
+    using var first = other.Open(1);
+    using var second = other.Open(2);
+    Require(first is { Image: null, Caption: "Other server" }, "No cross-server image fallback");
+    Require(second is { Caption: "" } && second.Image?.ReadByte() == 42, "No cross-server caption fallback");
+    Require(other.Open(3) is null && other.Open(4) is null, "Missing text stays private to Nutty");
+}
+
 static void CheckMissingImage()
 {
     using var fixture = new Fixture();
     Require(fixture.Assets.Open(404) is null, "No content means no post, even if a user was selected");
     File.WriteAllText(Path.Combine(fixture.Root, "messages.txt"), "404:   \n405: Some other entry");
     Require(fixture.Assets.Open(404) is null, "Blank text without an image is also silent");
-    Require(new SummonCasinoCatAssets(Path.Combine(fixture.Root, "absent")).Open(1) is null, "Missing Assets directory is also silent");
+    Require(new SummonCasinoCatAssets(Path.Combine(fixture.Root, "absent"), 123).Open(1) is null, "Missing Assets directory is also silent");
 }
 
 static void CheckTextOnly()
@@ -133,17 +162,19 @@ static void Require(bool condition, string message) { if (!condition) throw new 
 sealed class Fixture : IDisposable
 {
     private readonly string _parent = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "NuttyBotSummonChecks"));
+    public string AssetsRoot { get; }
     public string Root { get; }
     public SummonCasinoCatAssets Assets { get; }
     public Fixture()
     {
-        Root = Path.Combine(_parent, Guid.NewGuid().ToString("N"));
+        AssetsRoot = Path.Combine(_parent, Guid.NewGuid().ToString("N"));
+        Root = Path.Combine(AssetsRoot, "Summons", "472949270857777152");
         Directory.CreateDirectory(Root);
-        Assets = new SummonCasinoCatAssets(Root);
+        Assets = new SummonCasinoCatAssets(AssetsRoot, 472949270857777152);
     }
     public void Dispose()
     {
-        string resolved = Path.GetFullPath(Root);
+        string resolved = Path.GetFullPath(AssetsRoot);
         if (Path.GetDirectoryName(resolved) != _parent || !Guid.TryParseExact(Path.GetFileName(resolved), "N", out _))
             throw new InvalidOperationException("Refusing to delete outside the owned test fixture.");
         Directory.Delete(resolved, recursive: true);

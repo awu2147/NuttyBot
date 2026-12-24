@@ -80,11 +80,14 @@ internal sealed class MentionChat : IAsyncDisposable
         _sermons = new SermonChat(_model);
     }
 
+    public bool IsEnabledInGuild(ulong guildId) => _model.IsLocal || OpenAIAllowedGuilds.Contains(guildId);
+
     public async Task HandleAsync(SocketMessage message, ulong botId, CancellationToken stoppingToken)
     {
         if (stoppingToken.IsCancellationRequested || _shutdown.IsCancellationRequested ||
             message is not SocketUserMessage || message.Source != MessageSource.User ||
-            message.Author.IsBot || message.Channel is not SocketGuildChannel ||
+            message.Author.IsBot || message.Channel is not SocketGuildChannel channel ||
+            !IsEnabledInGuild(channel.Guild.Id) ||
             !message.MentionedUsers.Any(user => user.Id == botId))
         {
             return;
@@ -222,6 +225,12 @@ internal sealed class MentionChat : IAsyncDisposable
         if (command.GuildId is null)
         {
             await command.RespondAsync("Use this command in a server channel.", ephemeral: true);
+            return;
+        }
+        // A stale command can still be invoked before Discord refreshes its command list.
+        if (!IsEnabledInGuild(command.GuildId.Value))
+        {
+            await command.RespondAsync("AI chat is disabled on this server.", ephemeral: true);
             return;
         }
         // Keep the public interaction response so Discord shows who invoked /sermon.

@@ -69,7 +69,13 @@ Only grant AI access to people you trust. The safeguards reduce risk and can
 miss harmful content or flag harmless jokes. They apply to OpenAI chat, including
 images and /sermon. Local Ollama and non-AI commands are unchanged.
 
-- AllowedDiscordUserIds defaults to null, preserving access for existing members.
+- Edit `GuildIds` in `NuttyBot/OpenAIAllowedGuilds.cs` to choose which servers
+  can use OpenAI. Add one line like `123456789012345678, // Server name` using
+  the actual Discord server ID. Rebuild and restart the bot. In other servers,
+  mentions are ignored before downloading attachments or contacting OpenAI.
+  The bot removes its guild /sermon command when registering commands and also
+  refuses stale invocations. An allowed user cannot override the server list.
+- AllowedDiscordUserIds defaults to null, preserving access for members of allowed servers.
   To restrict access, use an array of numeric Discord user IDs, including your own,
   for example [123456789012345678, 234567890123456789]. An empty array denies everyone.
   BlockedDiscordUserIds takes precedence. Use Discord's Copy User ID, not a display
@@ -92,13 +98,13 @@ images and /sermon. Local Ollama and non-AI commands are unchanged.
   request is excluded from history. A subsequent safety check screens the generated
   text and any generated picture before Discord delivery, history or local speech.
   Generation can still cost credits if the output is withheld.
-- If Moderations returns HTTP 401 or a 403 identifying missing API key access,
-  the bot logs a warning and skips only that check. A prompt or image may reach
-  generation without screening, or an unchecked reply may reach Discord. The bot
-  still attempts the other checks. Repeated permission errors can leave every
-  turn unscreened. Check the key's Moderations permission if warnings persist.
-  Explicit flags, other HTTP failures, timeouts and invalid moderation results
-  still stop processing. The Responses API must still authenticate successfully.
+- Moderation is best-effort. Explicit flags and policy blocks stop processing,
+  even when another result in the same batch is missing. For a network error,
+  HTTP failure, 30-second moderation timeout or unreadable verdict, the bot
+  logs a warning and continues with the remaining checks. During an outage,
+  unchecked prompts and images can reach generation and unchecked replies can
+  reach Discord. These failures do not count as strikes. Local filters, access
+  controls, cancellation and the Responses API's own restrictions still apply.
 
 After changing the source configuration, rebuild and restart the bot. The copy
 beside the executable is used at runtime.
@@ -215,7 +221,7 @@ message, and no file saved):
 dotnet run --project tests/OllamaChatChecks -- --live-openai-image
 ```
 
-To verify editing, the following opt-in check sends `NuttyBot/Assets/1.png` to
+To verify editing, the following opt-in check sends `NuttyBot/Assets/Summons/472949270857777152/1.png` to
 OpenAI and requests a wizard hat on the cat. It uses real API credits and sends
 no Discord message:
 

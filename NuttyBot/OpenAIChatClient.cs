@@ -69,13 +69,22 @@ internal sealed partial class OpenAIChatClient : IChatClient, IImageChatClient
     private async Task<ChatMessage> SendAsync(IReadOnlyList<ChatMessage> messages, CancellationToken ct, ChatReplyStyle? style,
         bool generateImage = false, string? safetyIdentifier = null)
     {
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        deadline.CancelAfter(TimeSpan.FromMinutes(generateImage ? 5 : 2));
-        ct = deadline.Token;
         string? key = _getKey();
         if (string.IsNullOrWhiteSpace(key))
             throw new InvalidOperationException("Set OPENAI_API_KEY in the bot's environment, then restart its launcher.");
         await CheckInputAsync(messages, key, ct);
+        // A slow moderation service must not consume the generation timeout or cancel a finished reply.
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromMinutes(generateImage ? 5 : 2));
+        var reply = await GenerateAsync(messages, key, deadline.Token, style, generateImage, safetyIdentifier);
+        await CheckModerationAsync(reply.Content, reply.GeneratedImage is null ? null : new ChatImageInput("image/png", reply.GeneratedImage.Data),
+            key, isOutput: true, ct);
+        return reply;
+    }
+
+    private async Task<ChatMessage> GenerateAsync(IReadOnlyList<ChatMessage> messages, string key, CancellationToken ct,
+        ChatReplyStyle? style, bool generateImage, string? safetyIdentifier)
+    {
         style ??= ChatReplyStyle.Conversation;
         var input = new List<object>();
         foreach (var message in messages)
@@ -179,8 +188,6 @@ internal sealed partial class OpenAIChatClient : IChatClient, IImageChatClient
         }
         string text = string.Join("\n", texts).Trim();
         if (text.Length == 0 && generated is null) throw new InvalidOperationException("OpenAI returned an empty reply.");
-        await CheckModerationAsync(text, generated is null ? null : new ChatImageInput("image/png", generated.Data),
-            key, isOutput: true, ct);
         return new ChatMessage("assistant", text, GeneratedImage: generated);
     }
 

@@ -12,12 +12,12 @@ internal static class SummonCasinoCatFeature
         .WithName(CommandName)
         .WithDescription("Send a Casino Cat message or image")
         // Discord requires mandatory options before optional options.
-        .AddOption("image", ApplicationCommandOptionType.Integer, "Image/message number from the Assets folder", isRequired: true)
+        .AddOption("image", ApplicationCommandOptionType.Integer, "Image/message number for this server", isRequired: true)
         .AddOption("user", ApplicationCommandOptionType.User, "Optional person to tag", isRequired: false);
 
     public static async Task HandleAsync(SocketSlashCommand command)
     {
-        if (command.GuildId is null)
+        if (command.GuildId is not { } guildId)
         {
             await command.RespondAsync("Use this command in a server channel.", ephemeral: true);
             return;
@@ -34,7 +34,8 @@ internal static class SummonCasinoCatFeature
         await command.DeferAsync(ephemeral: true);
         try
         {
-            var assets = new SummonCasinoCatAssets(SummonCasinoCatAssets.FindDirectory(AppContext.BaseDirectory));
+            // Use the invoking guild even if Discord still shows an old command registration.
+            var assets = SummonCasinoCatAssets.ForGuild(guildId);
             using var asset = assets.Open(number);
             // If neither an image nor nonempty text exists, do nothing publicly.
             if (asset is not null)

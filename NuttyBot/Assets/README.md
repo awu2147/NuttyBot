@@ -3,8 +3,16 @@
 Use `/summoncasinocat image:2 user:@member`, or omit `user` to post without tagging anyone:
 `/summoncasinocat image:2`.
 
-- Save pictures here as `1.png`, `2.png`, `3.png`, etc. Use real PNG files.
-- Edit `messages.txt` as UTF-8 text, with one entry per line:
+Each server has its own folder under `Assets/Summons/<server ID>/`. Nutty uses
+`Assets/Summons/472949270857777152/`. The bot never looks in another server's
+folder or in the shared Assets folder for a missing entry.
+
+- To enable a new server, create its folder using the numeric Discord server ID.
+  Add the files and restart the bot to register the command. Removing the folder
+  stops its summons immediately and the next restart removes the command.
+  This is independent of the OpenAI server list.
+- Save pictures in that server's folder as `1.png`, `2.png`, `3.png`, etc.
+- Edit `messages.txt` in the same folder as UTF-8 text, with one entry per line:
 
   ```text
   1: Casino Cat has summoned you.
@@ -24,8 +32,7 @@ After updating the bot once, image/text edits take effect on the next summon.
 Development builds read this project's Assets folder. A deployed/published bot
 reads the Assets folder beside its executable; edit those deployed files there.
 Builds/publishes copy these assets, so keep your editable source files up to date
-before deploying again. Stop, rebuild and restart once to install the new command
-argument. Slash-command acknowledgement and errors are private.
+before deploying again. Slash-command acknowledgement and errors are private.
 
 ## Bible picture
 

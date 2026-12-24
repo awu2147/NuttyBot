@@ -37,7 +37,9 @@ var checks = new (string Name, Func<Task> Run)[]
     ("Discord access, rate limits and pauses are local and per user", SafetyChecks.UsersAsync),
     ("Local stops, flagged prompts and unsafe context never reach generation", SafetyChecks.InputAsync),
     ("Authentication failures skip only the affected moderation check", SafetyChecks.AuthenticationAsync),
-    ("Other moderation failures, malformed decisions and timeouts stop generation", SafetyChecks.OutageAsync),
+    ("Moderation outages and malformed decisions allow generation and delivery", SafetyChecks.OutageAsync),
+    ("Partial moderation results, explicit policy blocks and shutdown still stop requests", SafetyChecks.StopsAsync),
+    ("OpenAI access is restricted to the selected Discord servers", SafetyChecks.GuildsAsync),
     ("Both attachments and generated images are checked before delivery", SafetyChecks.ImagesAsync),
     ("Safety checks cover text, Bible corrections and per-user identifiers", SafetyChecks.RepliesAsync),
     ("Image requests are explicit and do not inherit generation from older turns", ImageChecks.RoutingAsync),
@@ -87,7 +89,7 @@ if (args.Contains("--live-openai-edit"))
     using var http = new HttpClient { BaseAddress = new Uri("https://api.openai.com/v1/"), Timeout = TimeSpan.FromMinutes(5) };
     using var live = new OpenAIChatClient(settings, http,
         () => Environment.GetEnvironmentVariable("OPENAI_API_KEY") ?? Environment.GetEnvironmentVariable("OPENAI_API_KEY", EnvironmentVariableTarget.User));
-    byte[] reference = await File.ReadAllBytesAsync("NuttyBot/Assets/1.png");
+    byte[] reference = await File.ReadAllBytesAsync("NuttyBot/Assets/Summons/472949270857777152/1.png");
     var result = await live.ReplyWithImageAsync([new("user", "Put a wizard hat on this cat. Keep the rest of the picture unchanged. Return one image.",
         InputImages: [new ChatImageInput("image/png", reference)])], "nuttybot-integration-check", CancellationToken.None);
     Require(result.GeneratedImage is { Data.Length: > 8 }, "Live edit tool returned PNG bytes");

@@ -1,11 +1,10 @@
-using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 
 namespace NuttyBot;
 
-internal enum SafetyDecision { BlockInput, BlockOutput, Support, Unavailable }
+internal enum SafetyDecision { BlockInput, BlockOutput, Support }
 
 internal sealed class ChatSafetyException(SafetyDecision decision, string reason)
     : Exception($"OpenAI safety check: {decision} ({reason}).")
@@ -13,7 +12,6 @@ internal sealed class ChatSafetyException(SafetyDecision decision, string reason
     public SafetyDecision Decision { get; } = decision;
     public string UserMessage => Decision switch
     {
-        SafetyDecision.Unavailable => "I couldn’t run the safety check, so I’ve paused this request. Please tell the bot owner.",
         SafetyDecision.BlockOutput => "I couldn’t share that response safely.",
         SafetyDecision.Support => "If this is about you or someone in danger, please reach out to someone you trust. If there’s immediate danger, call local emergency services now.",
         _ => "I can’t help with that request."
@@ -62,31 +60,46 @@ internal sealed partial class OpenAIChatClient
             Content = JsonContent.Create(new { model = "omni-moderation-latest", input })
         };
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key.Trim());
+        string stage = isOutput ? "reply" : image is null ? "prompt" : "attachment";
+        string? httpError = null;
+        void Warn(string reason)
+        {
+            ct.ThrowIfCancellationRequested();
+            Console.WriteLine($"Warning: OpenAI moderation unavailable ({reason}). Continuing without a complete {stage} check.");
+        }
+
         try
         {
             using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
-            // Skip only this check. Other attachments, the reply and future turns still get checked.
-            if (response.StatusCode == HttpStatusCode.Unauthorized ||
-                (response.StatusCode == HttpStatusCode.Forbidden && await IsPermissionErrorAsync(response.Content, token)))
-            {
-                token.ThrowIfCancellationRequested();
-                string stage = isOutput ? "reply" : image is null ? "prompt" : "attachment";
-                Console.WriteLine($"Warning: OpenAI moderation HTTP {(int)response.StatusCode}. Continuing without the {stage} check. Check the key's Moderations permission.");
-                return;
-            }
             if (!response.IsSuccessStatusCode)
-                throw new ChatSafetyException(SafetyDecision.Unavailable, $"HTTP {(int)response.StatusCode}");
+                httpError = $"HTTP {(int)response.StatusCode}";
             using var body = await ReadBoundedBodyAsync(response.Content, 128 * 1024, token);
             using var json = await JsonDocument.ParseAsync(body, cancellationToken: token);
+            ct.ThrowIfCancellationRequested();
             var root = json.RootElement;
+            var block = isOutput ? SafetyDecision.BlockOutput : SafetyDecision.BlockInput;
+            if (root.ValueKind == JsonValueKind.Object &&
+                root.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.Object &&
+                error.TryGetProperty("code", out var code) && code.ValueKind == JsonValueKind.String &&
+                code.GetString() is "moderation_blocked" or "content_policy_violation")
+                throw new ChatSafetyException(block, "provider policy block");
+
             if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("results", out var results) ||
-                results.ValueKind != JsonValueKind.Array || results.GetArrayLength() != (context is null ? 1 : 2))
-                throw new ChatSafetyException(SafetyDecision.Unavailable, "invalid result count");
+                results.ValueKind != JsonValueKind.Array)
+            {
+                Warn(httpError ?? "missing results");
+                return;
+            }
+            // An incomplete batch can still contain an explicit flag for another item.
+            bool incomplete = results.GetArrayLength() != (context is null ? 1 : 2);
             foreach (var result in results.EnumerateArray())
             {
                 if (result.ValueKind != JsonValueKind.Object || !result.TryGetProperty("flagged", out var flag) ||
                     flag.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
-                    throw new ChatSafetyException(SafetyDecision.Unavailable, "missing verdict");
+                {
+                    incomplete = true;
+                    continue;
+                }
                 if (!flag.GetBoolean()) continue;
                 if (isOutput) throw new ChatSafetyException(SafetyDecision.BlockOutput, "moderation");
                 if (result.TryGetProperty("categories", out var categories) && categories.ValueKind == JsonValueKind.Object &&
@@ -95,23 +108,12 @@ internal sealed partial class OpenAIChatClient
                     throw new ChatSafetyException(SafetyDecision.Support, "moderation");
                 throw new ChatSafetyException(SafetyDecision.BlockInput, "moderation");
             }
+            if (incomplete || httpError is not null) Warn(httpError ?? "incomplete results");
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or JsonException or OperationCanceledException)
+        catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or JsonException or OperationCanceledException or TimeoutException)
         {
             // Never include response bodies, key fragments, prompts or image data in diagnostics.
-            throw new ChatSafetyException(SafetyDecision.Unavailable, ex.GetType().Name);
+            Warn(httpError ?? ex.GetType().Name);
         }
-    }
-
-    private static async Task<bool> IsPermissionErrorAsync(HttpContent content, CancellationToken ct)
-    {
-        // A generic 403 can indicate a restriction unrelated to API key permissions.
-        using var body = await ReadBoundedBodyAsync(content, 16384, ct);
-        using var json = await JsonDocument.ParseAsync(body, cancellationToken: ct);
-        return json.RootElement.ValueKind == JsonValueKind.Object &&
-            json.RootElement.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.Object &&
-            error.TryGetProperty("code", out var code) && code.ValueKind == JsonValueKind.String &&
-            code.GetString() is "missing_scope" or "insufficient_permissions" or "invalid_api_key";
     }
 }

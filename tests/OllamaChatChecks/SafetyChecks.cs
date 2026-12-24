@@ -98,27 +98,72 @@ internal static class SafetyChecks
 
     public static async Task OutageAsync()
     {
-        foreach (string bad in new[] { "forbidden", "limit", "outage", "timeout", "invalid json", "{}", """{"results":[]}""",
+        foreach (string bad in new[] { "forbidden", "limit", "outage", "timeout", "network", "oversize", "invalid json", "{}", """{"results":[]}""",
                      """{"results":[{}]}""", """{"results":[{"flagged":"false"}]}""" })
         {
             int calls = 0;
             using var http = Http((path, _) =>
             {
-                Check(path == "/v1/moderations", "Outage must stop before generation");
                 calls++;
+                Check(path == (calls == 3 ? "/v1/responses" : "/v1/moderations"), "Check prompt, attachment, generate once and check output");
+                if (calls == 3)
+                    return Json("""{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"hello"}]}]}""");
                 return bad switch
                 {
-                    "forbidden" => new(HttpStatusCode.Forbidden) { Content = new StringContent("""{"error":{"code":"content_policy_violation"}}""") },
+                    "forbidden" => new(HttpStatusCode.Forbidden),
                     "limit" => new(HttpStatusCode.TooManyRequests),
                     "outage" => new(HttpStatusCode.ServiceUnavailable),
                     "timeout" => throw new TaskCanceledException(Secret),
+                    "network" => throw new HttpRequestException(Secret),
+                    "oversize" => Json(new string('x', 128 * 1024 + 1)),
                     _ => Json(bad)
                 };
             });
             using var model = Model(http);
-            await Stops(() => model.ReplyAsync([new("user", "test")], default), SafetyDecision.Unavailable);
-            Check(calls == 1, "No retry or fallback");
+            string reply = await model.ReplyAsync([new("user", "test", InputImages: [new("image/png", [1])])], default);
+            Check(calls == 4 && reply == "hello", "Technical moderation failures still deliver the reply");
         }
+    }
+
+    public static async Task StopsAsync()
+    {
+        foreach (var decision in new[]
+        {
+            Json("""{"results":[{},{"flagged":true}]}"""),
+            Json(Block),
+            new HttpResponseMessage(HttpStatusCode.Forbidden) { Content = new StringContent("""{"error":{"code":"content_policy_violation"}}""") }
+        })
+        {
+            using var http = Http((path, _) =>
+            {
+                Check(path == "/v1/moderations", "An explicit flag prevents generation even in a partial response");
+                return decision;
+            });
+            using var model = Model(http);
+            await Stops(() => model.ReplyAsync([new("user", "first"), new("user", "second")], default), SafetyDecision.BlockInput);
+        }
+        using var shutdown = new CancellationTokenSource();
+        using var cancelling = Http((path, _) =>
+        {
+            Check(path == "/v1/moderations", "No generation after shutdown");
+            shutdown.Cancel();
+            throw new OperationCanceledException(shutdown.Token);
+        });
+        using var cancelledModel = Model(cancelling);
+        try { await cancelledModel.ReplyAsync([new("user", "test")], shutdown.Token); }
+        catch (OperationCanceledException) when (shutdown.IsCancellationRequested) { return; }
+        throw new Exception("Shutdown was ignored.");
+    }
+
+    public static Task GuildsAsync()
+    {
+        Check(OpenAIAllowedGuilds.Contains(472949270857777152), "Nutty");
+        Check(OpenAIAllowedGuilds.Contains(901550346785128458), "xo");
+        Check(OpenAIAllowedGuilds.Contains(150436633748045824), "reign_of_prophecy");
+        Check(OpenAIAllowedGuilds.Contains(994744535315906591), "jwdh");
+        Check(OpenAIAllowedGuilds.Contains(215870536410988544), "dan");
+        Check(!OpenAIAllowedGuilds.Contains(0) && !OpenAIAllowedGuilds.Contains(472949270857777153), "Unknown guilds denied");
+        return Task.CompletedTask;
     }
 
     public static async Task ImagesAsync()

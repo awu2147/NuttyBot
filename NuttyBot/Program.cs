@@ -14,12 +14,6 @@ namespace NuttyBot
         private static readonly SlotGame Slots = new();
         private static readonly DailySlotsGame DailySlots = new();
         private static readonly HttpClient Http = new();
-        private static readonly ulong[] GuildIds =
-        {
-            150436633748045824, //reign_of_prophecy
-            472949270857777152, //nutty
-            901550346785128458  //xo
-        };
         private const ulong DestinationGuildId = 472949270857777152; //nutty
         private const ulong OwnerUserId = 150069097554509825; //mocktail
         private const ulong YoinkAnnouncementChannelId = 1550204364583608452; //nutty/dev
@@ -68,14 +62,13 @@ namespace NuttyBot
                 return Task.CompletedTask;
             };
 
-            _client.Ready += OnReady;
-            _client.JoinedGuild += OnJoinedGuild;
-
             _client.MessageCommandExecuted += command => DispatchInteractionAsync(() => OnMessageCommand(command), "message command");
             _client.SelectMenuExecuted += component => DispatchInteractionAsync(() => OnSelectMenu(component), "select menu");
             _client.ButtonExecuted += component => DispatchInteractionAsync(() => OnButton(component), "button");
 
             await using var chat = new MentionChat();
+            _client.Ready += () => OnReady(chat);
+            _client.JoinedGuild += guild => EnsureCommandsRegistered(guild, chat);
             Task OnChatMessage(SocketMessage message) => DispatchInteractionAsync(
                 () => chat.HandleAsync(message, _client.CurrentUser.Id, stoppingToken), "chat message");
             Task OnBotSlashCommand(SocketSlashCommand command) => DispatchInteractionAsync(
@@ -132,7 +125,7 @@ namespace NuttyBot
             }
         }
 
-        private static async Task OnReady()
+        private static async Task OnReady(MentionChat chat)
         {
             await EnsureGlobalCommandsRegistered();
             Slots.Start();
@@ -140,15 +133,8 @@ namespace NuttyBot
             // before the program started.
             foreach (var guild in _client.Guilds)
             {
-                await EnsureCommandsRegistered(guild);
+                await EnsureCommandsRegistered(guild, chat);
             }
-        }
-
-        private static async Task OnJoinedGuild(SocketGuild guild)
-        {
-            // Handles the bot being installed into a new guild
-            // while the program is running.
-            await EnsureCommandsRegistered(guild);
         }
 
         private static async Task EnsureGlobalCommandsRegistered()
@@ -175,7 +161,7 @@ namespace NuttyBot
                 "Registered user-install-only Steal Reaction.");
         }
 
-        private static async Task EnsureCommandsRegistered(SocketGuild guild)
+        private static async Task EnsureCommandsRegistered(SocketGuild guild, MentionChat chat)
         {
             try
             {
@@ -201,8 +187,6 @@ namespace NuttyBot
                 var slotPayoutsCommand = SlotGame.CreatePayoutsCommand();
                 var dailySlotsCommand = DailySlotsGame.CreateCommand();
                 var dailySlotsSeededCommand = DailySlotsGame.CreateSeededCommand();
-                var summonCasinoCatCommand = SummonCasinoCatFeature.CreateCommand();
-                var sermonCommand = BibleVerseFeature.CreateCommand();
 
                 if (!existingCommands.Any(x => x.Name == "addemoji"))
                 {
@@ -239,10 +223,17 @@ namespace NuttyBot
                     await guild.CreateApplicationCommandAsync(dailySlotsSeededCommand.Build());
                 }
 
-                // Discord upserts this command by name, updating its integer
-                // option on servers that already have the original command.
-                await guild.CreateApplicationCommandAsync(summonCasinoCatCommand.Build());
-                await guild.CreateApplicationCommandAsync(sermonCommand.Build());
+                if (SummonCasinoCatAssets.ForGuild(guild.Id).IsConfigured)
+                    await guild.CreateApplicationCommandAsync(SummonCasinoCatFeature.CreateCommand().Build());
+                else if (existingCommands.FirstOrDefault(x => x.Name == SummonCasinoCatFeature.CommandName &&
+                    x.Type == ApplicationCommandType.Slash) is { } oldSummon)
+                    await oldSummon.DeleteAsync();
+
+                if (chat.IsEnabledInGuild(guild.Id))
+                    await guild.CreateApplicationCommandAsync(BibleVerseFeature.CreateCommand().Build());
+                else if (existingCommands.FirstOrDefault(x => x.Name == SermonChat.CommandName &&
+                    x.Type == ApplicationCommandType.Slash) is { } oldSermon)
+                    await oldSermon.DeleteAsync();
 #if false
                 var oldSlotCommand = existingCommands.FirstOrDefault(x => x.Name == "rollslots");
 

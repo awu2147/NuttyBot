@@ -7,9 +7,14 @@ internal sealed record SummonCasinoCatAsset(FileStream? Image, string FileName, 
     public void Dispose() => Image?.Dispose();
 }
 
-internal sealed class SummonCasinoCatAssets(string directory)
+internal sealed class SummonCasinoCatAssets(string assetsDirectory, ulong guildId)
 {
     public const string MessagesFileName = "messages.txt";
+    private readonly string _directory = Path.Combine(assetsDirectory, "Summons", guildId.ToString(CultureInfo.InvariantCulture));
+    public bool IsConfigured => Directory.Exists(_directory);
+
+    public static SummonCasinoCatAssets ForGuild(ulong guildId) =>
+        new(FindDirectory(AppContext.BaseDirectory), guildId);
 
     public static string FindDirectory(string applicationDirectory)
     {
@@ -30,7 +35,7 @@ internal sealed class SummonCasinoCatAssets(string directory)
         FileStream? image = null;
         try
         {
-            image = new FileStream(Path.Combine(directory, name), FileMode.Open, FileAccess.Read,
+            image = new FileStream(Path.Combine(_directory, name), FileMode.Open, FileAccess.Read,
                 FileShare.Read | FileShare.Delete);
         }
         catch (FileNotFoundException) { }
@@ -47,7 +52,7 @@ internal sealed class SummonCasinoCatAssets(string directory)
     private string ReadCaption(long number)
     {
         string[] lines;
-        try { lines = File.ReadAllLines(Path.Combine(directory, MessagesFileName)); }
+        try { lines = File.ReadAllLines(Path.Combine(_directory, MessagesFileName)); }
         catch (FileNotFoundException) { return ""; }
         catch (DirectoryNotFoundException) { return ""; }
 
