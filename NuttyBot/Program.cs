@@ -67,8 +67,10 @@ namespace NuttyBot
             _client.ButtonExecuted += component => DispatchInteractionAsync(() => OnButton(component), "button");
 
             await using var chat = new MentionChat();
-            _client.Ready += () => OnReady(chat);
-            _client.JoinedGuild += guild => EnsureCommandsRegistered(guild, chat);
+            var registrations = new CommandRegistrationQueue();
+            Task OnJoinedGuild(SocketGuild guild) => registrations.OnJoinedGuildAsync(guild.Id);
+            _client.Ready += registrations.OnReadyAsync;
+            _client.JoinedGuild += OnJoinedGuild;
             Task OnChatMessage(SocketMessage message) => DispatchInteractionAsync(
                 () => chat.HandleAsync(message, _client.CurrentUser.Id, stoppingToken), "chat message");
             Task OnBotSlashCommand(SocketSlashCommand command) => DispatchInteractionAsync(
@@ -82,7 +84,15 @@ namespace NuttyBot
             {
                 await _client.LoginAsync(TokenType.Bot, token);
                 await _client.StartAsync();
-                await Task.Delay(Timeout.Infinite, stoppingToken);
+                Slots.Start();
+                // The hosted service owns command registration until shutdown. Gateway events only enqueue work.
+                await registrations.RunAsync(
+                    () => _client.Guilds.Select(guild => guild.Id),
+                    EnsureGlobalCommandsRegistered,
+                    (id, ct) => _client.GetGuild(id) is { } guild
+                        ? EnsureCommandsRegistered(guild, chat, ct)
+                        : Task.CompletedTask,
+                    stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
@@ -90,6 +100,8 @@ namespace NuttyBot
             }
             finally
             {
+                _client.Ready -= registrations.OnReadyAsync;
+                _client.JoinedGuild -= OnJoinedGuild;
                 _client.MessageReceived -= OnChatMessage;
                 _client.SlashCommandExecuted -= OnBotSlashCommand;
                 try
@@ -125,22 +137,10 @@ namespace NuttyBot
             }
         }
 
-        private static async Task OnReady(MentionChat chat)
-        {
-            await EnsureGlobalCommandsRegistered();
-            Slots.Start();
-            // Handles guilds the bot was already installed in
-            // before the program started.
-            foreach (var guild in _client.Guilds)
-            {
-                await EnsureCommandsRegistered(guild, chat);
-            }
-        }
-
-        private static async Task EnsureGlobalCommandsRegistered()
+        private static async Task EnsureGlobalCommandsRegistered(CancellationToken ct)
         {
             var existingCommands =
-                await _client.GetGlobalApplicationCommandsAsync();
+                await _client.GetGlobalApplicationCommandsAsync(options: new RequestOptions { CancelToken = ct });
 
             if (existingCommands.Any(x => x.Name == "Steal Reaction"))
                 return;
@@ -155,102 +155,95 @@ namespace NuttyBot
                     InteractionContextType.PrivateChannel);
 
             await _client.CreateGlobalApplicationCommandAsync(
-                command.Build());
+                command.Build(), new RequestOptions { CancelToken = ct });
 
             Console.WriteLine(
                 "Registered user-install-only Steal Reaction.");
         }
 
-        private static async Task EnsureCommandsRegistered(SocketGuild guild, MentionChat chat)
+        private static async Task EnsureCommandsRegistered(SocketGuild guild, MentionChat chat, CancellationToken ct)
         {
-            try
+            RequestOptions Options() => new() { CancelToken = ct };
+            var existingCommands = await guild.GetApplicationCommandsAsync(options: Options());
+
+            var addEmojiCommand = new SlashCommandBuilder()
+                .WithName("addemoji")
+                .WithDescription("Add an emoji to this server from a URL")
+                .AddOption(
+                    "name",
+                    ApplicationCommandOptionType.String,
+                    "Name for the emoji",
+                    isRequired: true)
+                .AddOption(
+                    "url",
+                    ApplicationCommandOptionType.String,
+                    "Image URL",
+                    isRequired: true);
+
+            var slotCommand = SlotGame.CreateCommand();
+            var slotSpeedCommand = SlotGame.CreateSpeedCommand();
+            var slotLeaderboardCommand = SlotGame.CreateLeaderboardCommand();
+            var slotPayoutsCommand = SlotGame.CreatePayoutsCommand();
+            var dailySlotsCommand = DailySlotsGame.CreateCommand();
+            var dailySlotsSeededCommand = DailySlotsGame.CreateSeededCommand();
+
+            if (!existingCommands.Any(x => x.Name == "addemoji"))
             {
-                var existingCommands = await guild.GetApplicationCommandsAsync();
+                await guild.CreateApplicationCommandAsync(addEmojiCommand.Build(), Options());
+            }
 
-                var addEmojiCommand = new SlashCommandBuilder()
-                    .WithName("addemoji")
-                    .WithDescription("Add an emoji to this server from a URL")
-                    .AddOption(
-                        "name",
-                        ApplicationCommandOptionType.String,
-                        "Name for the emoji",
-                        isRequired: true)
-                    .AddOption(
-                        "url",
-                        ApplicationCommandOptionType.String,
-                        "Image URL",
-                        isRequired: true);
+            if (!existingCommands.Any(x => x.Name == "slots"))
+            {
+                await guild.CreateApplicationCommandAsync(slotCommand.Build(), Options());
+            }
 
-                var slotCommand = SlotGame.CreateCommand();
-                var slotSpeedCommand = SlotGame.CreateSpeedCommand();
-                var slotLeaderboardCommand = SlotGame.CreateLeaderboardCommand();
-                var slotPayoutsCommand = SlotGame.CreatePayoutsCommand();
-                var dailySlotsCommand = DailySlotsGame.CreateCommand();
-                var dailySlotsSeededCommand = DailySlotsGame.CreateSeededCommand();
+            if (!existingCommands.Any(x => x.Name == "slotsspeed"))
+            {
+                await guild.CreateApplicationCommandAsync(slotSpeedCommand.Build(), Options());
+            }
 
-                if (!existingCommands.Any(x => x.Name == "addemoji"))
-                {
-                    await guild.CreateApplicationCommandAsync(addEmojiCommand.Build());
-                }
+            if (!existingCommands.Any(x => x.Name == "slotsleaderboard"))
+            {
+                await guild.CreateApplicationCommandAsync(slotLeaderboardCommand.Build(), Options());
+            }
 
-                if (!existingCommands.Any(x => x.Name == "slots"))
-                {
-                    await guild.CreateApplicationCommandAsync(slotCommand.Build());
-                }
+            if (!existingCommands.Any(x => x.Name == "slotspayouts"))
+            {
+                await guild.CreateApplicationCommandAsync(slotPayoutsCommand.Build(), Options());
+            }
 
-                if (!existingCommands.Any(x => x.Name == "slotsspeed"))
-                {
-                    await guild.CreateApplicationCommandAsync(slotSpeedCommand.Build());
-                }
+            if (!existingCommands.Any(x => x.Name == "slotsdaily"))
+            {
+                await guild.CreateApplicationCommandAsync(dailySlotsCommand.Build(), Options());
+            }
 
-                if (!existingCommands.Any(x => x.Name == "slotsleaderboard"))
-                {
-                    await guild.CreateApplicationCommandAsync(slotLeaderboardCommand.Build());
-                }
+            if (!existingCommands.Any(x => x.Name == "slotsdailyseeded"))
+            {
+                await guild.CreateApplicationCommandAsync(dailySlotsSeededCommand.Build(), Options());
+            }
 
-                if (!existingCommands.Any(x => x.Name == "slotspayouts"))
-                {
-                    await guild.CreateApplicationCommandAsync(slotPayoutsCommand.Build());
-                }
+            if (SummonCasinoCatAssets.ForGuild(guild.Id).IsConfigured)
+                await guild.CreateApplicationCommandAsync(SummonCasinoCatFeature.CreateCommand().Build(), Options());
+            else if (existingCommands.FirstOrDefault(x => x.Name == SummonCasinoCatFeature.CommandName &&
+                x.Type == ApplicationCommandType.Slash) is { } oldSummon)
+                await oldSummon.DeleteAsync(Options());
 
-                if (!existingCommands.Any(x => x.Name == "slotsdaily"))
-                {
-                    await guild.CreateApplicationCommandAsync(dailySlotsCommand.Build());
-                }
-
-                if (!existingCommands.Any(x => x.Name == "slotsdailyseeded"))
-                {
-                    await guild.CreateApplicationCommandAsync(dailySlotsSeededCommand.Build());
-                }
-
-                if (SummonCasinoCatAssets.ForGuild(guild.Id).IsConfigured)
-                    await guild.CreateApplicationCommandAsync(SummonCasinoCatFeature.CreateCommand().Build());
-                else if (existingCommands.FirstOrDefault(x => x.Name == SummonCasinoCatFeature.CommandName &&
-                    x.Type == ApplicationCommandType.Slash) is { } oldSummon)
-                    await oldSummon.DeleteAsync();
-
-                if (chat.IsEnabledInGuild(guild.Id))
-                    await guild.CreateApplicationCommandAsync(BibleVerseFeature.CreateCommand().Build());
-                else if (existingCommands.FirstOrDefault(x => x.Name == SermonChat.CommandName &&
-                    x.Type == ApplicationCommandType.Slash) is { } oldSermon)
-                    await oldSermon.DeleteAsync();
+            if (chat.IsEnabledInGuild(guild.Id))
+                await guild.CreateApplicationCommandAsync(BibleVerseFeature.CreateCommand().Build(), Options());
+            else if (existingCommands.FirstOrDefault(x => x.Name == SermonChat.CommandName &&
+                x.Type == ApplicationCommandType.Slash) is { } oldSermon)
+                await oldSermon.DeleteAsync(Options());
 #if false
-                var oldSlotCommand = existingCommands.FirstOrDefault(x => x.Name == "rollslots");
+            var oldSlotCommand = existingCommands.FirstOrDefault(x => x.Name == "rollslots");
 
-                if (oldSlotCommand != null)
-                {
-                    await oldSlotCommand.DeleteAsync();
-
-                    Console.WriteLine(
-                        $"Removed /rollslots from {guild.Name}.");
-                }
-#endif
-            }
-            catch (Exception ex)
+            if (oldSlotCommand != null)
             {
+                await oldSlotCommand.DeleteAsync();
+
                 Console.WriteLine(
-                    $"Failed to register commands in {guild.Name}: {ex.Message}");
+                    $"Removed /rollslots from {guild.Name}.");
             }
+#endif
         }
 
         private static async Task OnSlashCommand(SocketSlashCommand command)
