@@ -8,6 +8,7 @@ namespace NuttyBot;
 internal sealed class OpenAIUserGuard(ChatModelSettings settings)
 {
     private readonly Dictionary<ulong, Activity> _users = new();
+    private const int RequestsPerMinute = 10;
     private static readonly TimeSpan RequestWindow = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan FlagWindow = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan Pause = TimeSpan.FromMinutes(30);
@@ -32,7 +33,8 @@ internal sealed class OpenAIUserGuard(ChatModelSettings settings)
         }
         if (user.PausedUntil > now) return "AI access is temporarily paused for this account. Try again later.";
         user.Starts.RemoveAll(t => t <= now - RequestWindow);
-        if (user.Starts.Count >= 6) return "You’ve reached six AI requests in a minute. Give it a moment.";
+        if (user.Starts.Count >= RequestsPerMinute)
+            return $"You've reached {RequestsPerMinute} AI requests in a minute. Give it a moment.";
         user.Starts.Add(now);
         user.Expires = now + FlagWindow;
         return null;

@@ -84,7 +84,7 @@ images and /sermon. Local Ollama and non-AI commands are unchanged.
   ImageGenerationEnabled controls drawing separately. The local filter rejects some
   explicit abuse terms in prompts and filenames, but cannot inspect pixels. Never
   submit known or suspected child sexual abuse material, even for moderation.
-- Each user can start six AI requests per rolling minute across all servers and
+- Each user can start 10 AI requests per rolling minute across all servers and
   channels. Three input or provider policy blocks in ten minutes pause that user's AI
   access for 30 minutes. The console logs the Discord user ID when a pause starts.
   An output moderation flag or service outage does not count against the user.

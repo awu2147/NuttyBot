@@ -27,8 +27,9 @@ internal static class SafetyChecks
         Check(restricted.TryStart(2, now) is not null && restricted.TryStart(3, now) is not null, "Block overrides allow");
         Check(new OpenAIUserGuard(new() { AllowedDiscordUserIds = [] }).TryStart(1, now) is not null, "Empty allowlist denies all");
         var guard = new OpenAIUserGuard(new());
-        for (int i = 0; i < 6; i++) Check(guard.TryStart(5, now) is null, "Normal usage");
-        Check(guard.TryStart(5, now) is not null && guard.TryStart(6, now) is null, "Independent rate limits");
+        for (int i = 0; i < 10; i++) Check(guard.TryStart(5, now) is null, "First ten requests allowed");
+        Check(guard.TryStart(5, now.AddSeconds(59))?.Contains("10 AI requests") == true, "Eleventh request blocked");
+        Check(guard.TryStart(6, now.AddSeconds(59)) is null, "Independent rate limits");
         Check(guard.TryStart(5, now.AddMinutes(1)) is null, "Minute window expires");
         for (int i = 0; i < 3; i++)
         {
