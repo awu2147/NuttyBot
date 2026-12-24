@@ -12,7 +12,7 @@ internal sealed class SermonChat(IChatClient model, Random? random = null)
     private readonly Random _random = random ?? Random.Shared;
     private int _lastBook = -1;
 
-    public async Task<ChatTurn> ReplyAsync(CancellationToken ct)
+    public async Task<ChatTurn> ReplyAsync(CancellationToken ct, string? safetyIdentifier = null)
     {
         // Select a book in code for variety across all 66 books. The model supplies
         // the verse itself; no verse text or stock responses are stored here.
@@ -27,7 +27,8 @@ internal sealed class SermonChat(IChatClient model, Random? random = null)
                 "on one line, then the verse text on the next line. For this sermon, do not display the translation " +
                 "name or a (KJV) label. No introduction, sermon, commentary, cat persona or gambling references. " +
                 "If you cannot recall a genuine verse, say so without inventing one."),
-            new("user", $"Book: {book}\nGive one genuine verse from this book. Choose a fresh selection.")
+            new("user", $"Book: {book}\nGive one genuine verse from this book. Choose a fresh selection.",
+                SafetyIdentifier: safetyIdentifier)
         ], ct, new ChatReplyStyle(512, 0.8));
         var turn = BibleVerseReply.Parse(TranslationLabel.Replace(text, ""));
         if (!turn.ContainsBibleVerse || !BibleVerseReply.HasReferenceTo(turn.Text, book))

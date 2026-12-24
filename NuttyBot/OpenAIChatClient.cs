@@ -22,7 +22,7 @@ internal sealed class OpenAIImageException(string reason, string status, string?
         : "OpenAI's image tool couldn't finish that image. No image was returned. Check the bot log for the failure details.";
 }
 
-internal sealed class OpenAIChatClient : IChatClient, IImageChatClient
+internal sealed partial class OpenAIChatClient : IChatClient, IImageChatClient
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
@@ -40,7 +40,8 @@ internal sealed class OpenAIChatClient : IChatClient, IImageChatClient
         settings.Validate();
         _settings = settings;
         _ownsHttp = http is null;
-        _http = http ?? new HttpClient { BaseAddress = new Uri("https://api.openai.com/v1/"), Timeout = Timeout.InfiniteTimeSpan };
+        _http = http ?? new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
+            { BaseAddress = new Uri("https://api.openai.com/v1/"), Timeout = Timeout.InfiniteTimeSpan };
         _getKey = getKey ?? (() => Environment.GetEnvironmentVariable("OPENAI_API_KEY"));
     }
 
@@ -74,6 +75,7 @@ internal sealed class OpenAIChatClient : IChatClient, IImageChatClient
         string? key = _getKey();
         if (string.IsNullOrWhiteSpace(key))
             throw new InvalidOperationException("Set OPENAI_API_KEY in the bot's environment, then restart its launcher.");
+        await CheckInputAsync(messages, key, ct);
         style ??= ChatReplyStyle.Conversation;
         var input = new List<object>();
         foreach (var message in messages)
@@ -177,6 +179,8 @@ internal sealed class OpenAIChatClient : IChatClient, IImageChatClient
         }
         string text = string.Join("\n", texts).Trim();
         if (text.Length == 0 && generated is null) throw new InvalidOperationException("OpenAI returned an empty reply.");
+        await CheckModerationAsync(text, generated is null ? null : new ChatImageInput("image/png", generated.Data),
+            key, isOutput: true, ct);
         return new ChatMessage("assistant", text, GeneratedImage: generated);
     }
 

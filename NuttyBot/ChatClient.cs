@@ -56,6 +56,9 @@ internal sealed record ChatModelSettings
     public bool ImageGenerationEnabled { get; init; } = true;
     public string ImageModel { get; init; } = "gpt-image-2.5-flare";
     public string ImageQuality { get; init; } = "low";
+    public bool AllowImageUploads { get; init; } = true;
+    public ulong[]? AllowedDiscordUserIds { get; init; }
+    public ulong[] BlockedDiscordUserIds { get; init; } = [];
 
     public static ChatModelSettings Load(string? file = null)
     {
@@ -69,6 +72,8 @@ internal sealed record ChatModelSettings
 
     public void Validate()
     {
+        if (BlockedDiscordUserIds is null || BlockedDiscordUserIds.Contains(0UL) || AllowedDiscordUserIds?.Contains(0UL) == true)
+            throw new InvalidDataException("Discord access lists must contain valid numeric user IDs.");
         if (!Provider.Equals("OpenAI", StringComparison.OrdinalIgnoreCase) &&
             !Provider.Equals("Ollama", StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Chat Provider must be OpenAI or Ollama.");

@@ -5,5 +5,8 @@
   "MaxOutputTokens": 4096,
   "ImageGenerationEnabled": true,
   "ImageModel": "gpt-image-2.5-flare",
-  "ImageQuality": "low"
+  "ImageQuality": "low",
+  "AllowImageUploads": true,
+  "AllowedDiscordUserIds": null,
+  "BlockedDiscordUserIds": []
 }

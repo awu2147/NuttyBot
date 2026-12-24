@@ -20,7 +20,10 @@ file is ignored by Git. Use `chat.example.json` as a starting point on another P
   "MaxOutputTokens": 4096,
   "ImageGenerationEnabled": true,
   "ImageModel": "gpt-image-2.5-flare",
-  "ImageQuality": "low"
+  "ImageQuality": "low",
+  "AllowImageUploads": true,
+  "AllowedDiscordUserIds": null,
+  "BlockedDiscordUserIds": []
 }
 ```
 
@@ -30,8 +33,8 @@ configured cap. The personality prompt still requests short casual replies.
 OpenAI requests omit Ollama-only settings and unsupported sampling controls.
 
 Set `OPENAI_API_KEY` in the Windows user environment using a key from the API
-organization that received the claimed credits. A restricted key needs permission
-to create Responses under Model capabilities. The bot does not list models,
+organization that received the claimed credits. Under **Restricted → Model capabilities**,
+enable **Responses** creation and **Moderations → Request**. The bot does not list models,
 manage billing, upload files, or use administrative endpoints.
 
 Enter the key locally in PowerShell; this prompts with masked input and keeps the
@@ -52,10 +55,56 @@ try {
 
 Restart Visual Studio or the terminal that launches the bot so the process inherits
 the saved key. On startup, the bot logs the provider and model, never the key.
-It sends the key only in the Authorization header to `https://api.openai.com/v1/responses`.
+It sends the key only in the Authorization header to OpenAI's Responses and
+Moderations endpoints. Redirects are disabled.
 Server authentication messages are not copied into logs because they can contain
 key fragments. Application error messages retain only the HTTP status and safe
 API error code.
+
+## Protecting a shared bot
+
+The OpenAI account owner remains responsible for API activity. Tell members that
+their tagged messages and attachments go to OpenAI for screening and generation.
+Only grant AI access to people you trust. The safeguards reduce risk and can
+miss harmful content or flag harmless jokes. They apply to OpenAI chat, including
+images and /sermon. Local Ollama and non-AI commands are unchanged.
+
+- AllowedDiscordUserIds defaults to null, preserving access for existing members.
+  To restrict access, use an array of numeric Discord user IDs, including your own,
+  for example [123456789012345678, 234567890123456789]. An empty array denies everyone.
+  BlockedDiscordUserIds takes precedence. Use Discord's Copy User ID, not a display
+  name or role ID. These restrictions are checked before any AI or attachment request.
+- Set AllowImageUploads to false to prevent attachments from reaching either API.
+  ImageGenerationEnabled controls drawing separately. The local filter rejects some
+  explicit abuse terms in prompts and filenames, but cannot inspect pixels. Never
+  submit known or suspected child sexual abuse material, even for moderation.
+- Each user can start six AI requests per rolling minute across all servers and
+  channels. Three input or provider policy blocks in ten minutes pause that user's AI
+  access for 30 minutes. The console logs the Discord user ID when a pause starts.
+  An output moderation flag or service outage does not count against the user.
+  Counters and pauses clear on restart. Use BlockedDiscordUserIds for persistent blocks.
+- The bot sends a stable hash of the invoking user's Discord ID as safety_identifier
+  on generation requests. This helps OpenAI distinguish users. It cannot guarantee
+  protection from account or organization restrictions.
+- The free OpenAI Moderations endpoint sees the current prompt and, when present,
+  the recent user prompts for this conversation. If text passes, each attachment
+  is checked separately with its prompt. A block stops generation and the rejected
+  request is excluded from history. A subsequent safety check screens the generated
+  text and any generated picture before Discord delivery, history or local speech.
+  Generation can still cost credits if the output is withheld.
+- If Moderations returns HTTP 401 or a 403 identifying missing API key access,
+  the bot logs a warning and skips only that check. A prompt or image may reach
+  generation without screening, or an unchecked reply may reach Discord. The bot
+  still attempts the other checks. Repeated permission errors can leave every
+  turn unscreened. Check the key's Moderations permission if warnings persist.
+  Explicit flags, other HTTP failures, timeouts and invalid moderation results
+  still stop processing. The Responses API must still authenticate successfully.
+
+After changing the source configuration, rebuild and restart the bot. The copy
+beside the executable is used at runtime.
+
+See [OpenAI safety best practices](https://developers.openai.com/api/docs/guides/safety-best-practices)
+and the [moderation guide](https://developers.openai.com/api/docs/guides/moderation).
 
 ## Spending and behavior
 
@@ -68,8 +117,8 @@ The API key limit applies across every application using that key.
 The bot sends one request at a time, does not automatically retry HTTP failures,
 and reports credit/spend-limit errors clearly. It does not automatically switch
 providers after an error. A reference-only Bible reply can use one corrective
-request before speech delivery.
-These requests all count toward API usage. Output-token caps are per request,
+request before speech delivery. Each generation is screened separately.
+Generation requests count toward API usage. Output-token caps are per request,
 not monthly budget enforcement.
 
 Requests set `store: false`. The bot sends the configured personality, the current

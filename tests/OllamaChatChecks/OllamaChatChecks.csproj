@@ -8,6 +8,8 @@
   <ItemGroup>
     <Compile Include="../../NuttyBot/ChatClient.cs" Link="ChatClient.cs" />
     <Compile Include="../../NuttyBot/OpenAIChatClient.cs" Link="OpenAIChatClient.cs" />
+    <Compile Include="../../NuttyBot/OpenAIModeration.cs" Link="OpenAIModeration.cs" />
+    <Compile Include="../../NuttyBot/OpenAIUserGuard.cs" Link="OpenAIUserGuard.cs" />
     <Compile Include="../../NuttyBot/ImageGenerationRequest.cs" Link="ImageGenerationRequest.cs" />
     <Compile Include="../../NuttyBot/ImageAttachmentClient.cs" Link="ImageAttachmentClient.cs" />
     <Compile Include="../../NuttyBot/OllamaChatClient.cs" Link="OllamaChatClient.cs" />

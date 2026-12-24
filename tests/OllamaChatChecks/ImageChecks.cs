@@ -215,7 +215,7 @@ internal static class ImageChecks
     }
 
     private static HttpClient Http(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send)
-        => new(new ImageHandler(send)) { BaseAddress = new Uri("https://api.openai.com/v1/") };
+        => new(new ImageHandler(SafetyChecks.AllowModeration(send))) { BaseAddress = new Uri("https://api.openai.com/v1/") };
     private static HttpResponseMessage Response(params object[] output)
         => new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(new { status = "completed", output }), Encoding.UTF8, "application/json") };
     private static void Require(bool condition, string message) { if (!condition) throw new Exception(message); }

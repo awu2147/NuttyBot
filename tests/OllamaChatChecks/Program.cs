@@ -34,6 +34,12 @@ var checks = new (string Name, Func<Task> Run)[]
     ("Incomplete or empty OpenAI responses are rejected rather than posted", CheckOpenAIInvalidAsync),
     ("OpenAI Bible chat and slash sermons preserve full verse text and media delivery", CheckOpenAIScriptureAsync),
     ("Chat provider configuration selects explicitly without loading a local model", CheckChatProviderAsync),
+    ("Discord access, rate limits and pauses are local and per user", SafetyChecks.UsersAsync),
+    ("Local stops, flagged prompts and unsafe context never reach generation", SafetyChecks.InputAsync),
+    ("Authentication failures skip only the affected moderation check", SafetyChecks.AuthenticationAsync),
+    ("Other moderation failures, malformed decisions and timeouts stop generation", SafetyChecks.OutageAsync),
+    ("Both attachments and generated images are checked before delivery", SafetyChecks.ImagesAsync),
+    ("Safety checks cover text, Bible corrections and per-user identifiers", SafetyChecks.RepliesAsync),
     ("Image requests are explicit and do not inherit generation from older turns", ImageChecks.RoutingAsync),
     ("Image generation uses one bounded OpenAI image tool and keeps pixels out of history", ImageChecks.GenerationAsync),
     ("Attached images reach OpenAI vision and editing with the user prompt", ImageChecks.InputAsync),
@@ -614,6 +620,7 @@ static async Task CheckOpenAIScriptureAsync()
         if (prompt.StartsWith("Book: "))
         {
             string book = prompt.Split('\n')[0]["Book: ".Length..];
+            Require(body.GetProperty("safety_identifier").GetString() == OpenAIUserGuard.Identifier(123), "Slash command identifies the invoking user");
             return OpenAIResponse($"{book} 1:1 (KJV)\nMock verse for transport testing.\n{BibleVerseReply.Marker}");
         }
         return OpenAIResponse($"John 11:35\n\"Jesus wept.\"\n{BibleVerseReply.Marker}");
@@ -621,7 +628,7 @@ static async Task CheckOpenAIScriptureAsync()
     using var model = new OpenAIChatClient(new() { Provider = "OpenAI" }, http, () => "test-key");
     var chat = await new ConversationChat(model).ReplyAsync([new("user", "give me a Bible verse")], CancellationToken.None);
     Require(chat.Text == "John 11:35\n\"Jesus wept.\"" && chat.ContainsBibleVerse, "Chat preserves complete quotation and audio/GIF delivery flag");
-    var sermon = await new SermonChat(model, new Random(42)).ReplyAsync(CancellationToken.None);
+    var sermon = await new SermonChat(model, new Random(42)).ReplyAsync(CancellationToken.None, OpenAIUserGuard.Identifier(123));
     Require(sermon.Text.EndsWith("\n\"Mock verse for transport testing.\"") && !sermon.Text.Contains("KJV") &&
         sermon.ContainsBibleVerse && calls == 2, "Slash sermon quotes once, strips translation label and keeps media delivery");
 }
@@ -647,7 +654,7 @@ static HttpResponseMessage OpenAIResponse(string text)
     } }));
 
 static HttpClient CreateHttp(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send)
-    => new(new StubHandler(send)) { BaseAddress = new Uri("http://127.0.0.1:11434/") };
+    => new(new StubHandler(SafetyChecks.AllowModeration(send))) { BaseAddress = new Uri("http://127.0.0.1:11434/") };
 
 static HttpResponseMessage JsonResponse(string body)
     => new(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") };

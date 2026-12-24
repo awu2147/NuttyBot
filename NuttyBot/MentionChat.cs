@@ -1,8 +1,6 @@
 using Discord;
 using Discord.WebSocket;
 using System.Net;
-using System.Security.Cryptography;
-using System.Text;
 
 namespace NuttyBot;
 
@@ -62,6 +60,7 @@ internal sealed class MentionChat : IAsyncDisposable
         ["Yeah?", "What's up?", "You rang?", "Go on.", "This better be good."];
 
     private readonly IChatClient _model;
+    private readonly OpenAIUserGuard? _guard;
     private readonly ConversationChat _chat;
     private readonly SermonChat _sermons;
     private readonly ImageAttachmentClient _attachments = new();
@@ -73,7 +72,9 @@ internal sealed class MentionChat : IAsyncDisposable
 
     public MentionChat()
     {
-        _model = ChatModelSettings.Load().CreateClient();
+        var settings = ChatModelSettings.Load();
+        _model = settings.CreateClient();
+        if (!_model.IsLocal) _guard = new OpenAIUserGuard(settings);
         Console.WriteLine($"Chat provider: {_model.ProviderName}; model: {_model.ModelName}");
         _chat = new ConversationChat(_model);
         _sermons = new SermonChat(_model);
@@ -128,8 +129,16 @@ internal sealed class MentionChat : IAsyncDisposable
         try
         {
             ct.ThrowIfCancellationRequested();
-            using var typing = message.Channel.EnterTypingState(new RequestOptions { CancelToken = ct });
             var now = DateTimeOffset.UtcNow;
+            if (_guard?.TryStart(message.Author.Id, now, imageSources.Length > 0) is { } denied)
+            {
+                await SendReplyAsync(message, denied, ct);
+                return;
+            }
+            if (_guard is not null && (OpenAIUserGuard.RejectLocally(prompt) ||
+                imageSources.Any(source => OpenAIUserGuard.RejectLocally(source.FileName))))
+                throw new ChatSafetyException(SafetyDecision.BlockInput, "local check");
+            using var typing = message.Channel.EnterTypingState(new RequestOptions { CancelToken = ct });
             foreach (var key in _conversations.Where(pair => now - pair.Value.LastUsed > TimeSpan.FromMinutes(15))
                          .Select(pair => pair.Key).ToArray())
             {
@@ -148,7 +157,7 @@ internal sealed class MentionChat : IAsyncDisposable
             messages.AddRange(conversation.Messages);
             var inputImages = await _attachments.ReadAsync(imageSources, ct);
             // Stable pseudonym for API abuse monitoring, without sending the Discord user ID.
-            string identity = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"NuttyBot:{message.Author.Id}")));
+            string identity = OpenAIUserGuard.Identifier(message.Author.Id);
             messages.Add(new ChatMessage("user", prompt, InputImages: inputImages, SafetyIdentifier: identity));
             _modelRequested = true;
             var turn = await _chat.ReplyAsync(messages, ct, identity);
@@ -192,6 +201,13 @@ internal sealed class MentionChat : IAsyncDisposable
         }
         catch (Exception ex)
         {
+            if (_guard is not null && ex is (ChatSafetyException { Decision: SafetyDecision.BlockInput } or
+                OpenAIImageException { ErrorCode: "moderation_blocked" or "content_policy_violation" } or
+                OpenAIRequestException { ErrorCode: "moderation_blocked" or "content_policy_violation" or "safety_identifier_blocked" }))
+            {
+                _guard.RecordBlock(message.Author.Id, DateTimeOffset.UtcNow);
+                _conversations.Remove((message.Channel.Id, message.Author.Id));
+            }
             Console.WriteLine($"{_model.ProviderName} chat failed: {ex.GetType().Name}: {ex.Message}");
             await SendReplyAsync(message, ModelFailureMessage(ex), ct);
         }
@@ -222,9 +238,14 @@ internal sealed class MentionChat : IAsyncDisposable
                     properties.Content = "Busy with another request. Try /sermon again in a moment.");
                 return;
             }
+            if (_guard?.TryStart(command.User.Id, DateTimeOffset.UtcNow) is { } denied)
+            {
+                await command.ModifyOriginalResponseAsync(properties => properties.Content = denied);
+                return;
+            }
             using var typing = command.Channel.EnterTypingState(new RequestOptions { CancelToken = ct });
             _modelRequested = true;
-            var turn = await _sermons.ReplyAsync(ct);
+            var turn = await _sermons.ReplyAsync(ct, OpenAIUserGuard.Identifier(command.User.Id));
             using var audio = await GenerateBibleAudioAsync(turn.Text, ct);
             await BibleVerseFeature.SendResponseAsync(command, turn, ct, audio);
         }
@@ -255,6 +276,7 @@ internal sealed class MentionChat : IAsyncDisposable
 
     private string ModelFailureMessage(Exception ex)
     {
+        if (ex is ChatSafetyException safety) return safety.UserMessage;
         if (ex is OpenAIImageException image) return image.UserMessage;
         if (_model.IsLocal)
             return ex is HttpRequestException { StatusCode: HttpStatusCode.NotFound }
@@ -262,6 +284,8 @@ internal sealed class MentionChat : IAsyncDisposable
                 : "I couldn't get a reply from my local model. Check that Ollama is running, then try again.";
         if (ex is OpenAIRequestException api)
         {
+            if (api.ErrorCode is "moderation_blocked" or "content_policy_violation" or "safety_identifier_blocked")
+                return "I can’t help with that request.";
             if (api.ErrorCode is "api_key_spend_limit_exceeded" or "project_spend_limit_exceeded" or "organization_spend_limit_exceeded")
                 return "The bot has reached its OpenAI spending limit. Check API billing before trying again.";
             if (api.ErrorCode is "credit_balance_exhausted" or "insufficient_quota")
